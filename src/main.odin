@@ -8,7 +8,7 @@ import "core:math"
 import "core:math/ease"
 import "core:math/linalg"
 import "core:math/rand"
-import "core:sys/posix"
+import "core:mem"
 import rl "vendor:raylib"
 import gl "vendor:raylib/rlgl"
 
@@ -39,7 +39,7 @@ Entity :: struct {
 	easing:                      Easing,
 }
 
-Entity_Undo_State :: struct {
+Entity_Move_Info :: struct {
 	entity_id:  Entity_Handle,
 	moved_from: [2]f32,
 	moved_to:   [2]f32,
@@ -51,10 +51,10 @@ Entity_Undo_State :: struct {
 // Multiple things can move at once,
 // thus we need to store more than 1 entity info.
 // This should probably stay a fixed size.
-UNDO_ENTRY_STATE_BUFFER_SIZE :: 16
+UNDO_ENTRY_STATE_BUFFER_SIZE :: 32
 UNDO_HISTORY_LENGTH :: 256
 Undo_Entry :: struct {
-	states: [UNDO_ENTRY_STATE_BUFFER_SIZE]Entity_Undo_State,
+	moved_entities: [UNDO_ENTRY_STATE_BUFFER_SIZE]Entity_Move_Info,
 }
 
 Easing :: struct {
@@ -70,13 +70,16 @@ Debug_Info :: struct {
 }
 
 Game_Context :: struct {
-	resources:    Resources,
-	delta_time:   f32,
-	time:         f32,
-	entities:     hm.Static_Handle_Map(2048, Entity, Entity_Handle),
-	tilemap:      ^Tile_Map,
-	debug:        Debug_Info,
-	undo_history: queue.Queue(Undo_Entry),
+	resources:                   Resources,
+	delta_time:                  f32,
+	time:                        f32,
+	entities:                    hm.Static_Handle_Map(2048, Entity, Entity_Handle),
+	tilemap:                     ^Tile_Map,
+	debug:                       Debug_Info,
+	undo_history:                queue.Queue(Undo_Entry),
+	entity_moves:                [dynamic; UNDO_ENTRY_STATE_BUFFER_SIZE]Entity_Move_Info,
+	last_undo_time:              f32,
+	undo_repeat_threshold_timer: f32,
 }
 
 game: ^Game_Context
@@ -85,26 +88,18 @@ main :: proc() {
 	// NEED GPU FOR RESOURCES TO LOAD
 	// SO INIT WINDOW NOW
 	rl.SetConfigFlags(rl.ConfigFlags{rl.ConfigFlag.VSYNC_HINT})
-	rl.InitWindow(TILE_SIZE * 8, TILE_SIZE * 8, "")
+	rl.InitWindow(TILE_SIZE * 12, TILE_SIZE * 12, "")
 
 	game = new(Game_Context)
 	game.resources = resources_load_all()
-	game.tilemap = tilemap_new(8, 8)
+	game.tilemap = tilemap_new(12, 12)
 	queue.init(&game.undo_history, UNDO_HISTORY_LENGTH)
 
 	player := entity_spawn({kind = .Player, sprite_name = "player"}, {3, 1})
 	rock := entity_spawn(
 		{kind = .Rock, sprite_name = "rock", can_be_pushed = true, blocks_tile = true},
-		{2, 2},
+		{4, 4},
 	)
-
-	camera: rl.Camera3D = {
-		position   = {0, 0, 0},
-		target     = 0,
-		up         = {0, 1, 0},
-		fovy       = 90,
-		projection = rl.CameraProjection.PERSPECTIVE,
-	}
 
 	player_ent := hm.get(&game.entities, player)
 	for rl.WindowShouldClose() == false {
@@ -116,6 +111,31 @@ main :: proc() {
 
 		if rl.IsKeyPressed(rl.KeyboardKey.ESCAPE) {
 			break
+		}
+
+		UNDO_WAIT_UNTIL_REPEAT :: 0.65
+		UNDO_REPEAT_DELAY :: 0.1
+		if rl.IsKeyDown(rl.KeyboardKey.Z) {
+			game.undo_repeat_threshold_timer += game.delta_time
+		} else {
+			game.undo_repeat_threshold_timer = 0
+		}
+
+		if rl.IsKeyReleased(rl.KeyboardKey.Z) ||
+		   (game.undo_repeat_threshold_timer >= UNDO_WAIT_UNTIL_REPEAT &&
+				   rl.IsKeyDown(rl.KeyboardKey.Z) &&
+				   game.time - game.last_undo_time >= UNDO_REPEAT_DELAY) {
+			fmt.println("Undo")
+			try_undo()
+			game.last_undo_time = game.time
+		}
+
+		if rl.IsKeyReleased(rl.KeyboardKey.R) {
+			fmt.println("Restart")
+
+			for queue.len(game.undo_history) > 0 {
+				try_undo()
+			}
 		}
 
 		player_move(player)
@@ -144,15 +164,29 @@ main :: proc() {
 
 				rl.DrawTextureV(
 					game.resources.sprites[entity.sprite_name],
-					entity.visual_position,
+					vec2_scale(entity.visual_position, TILE_SIZE),
 					rl.WHITE,
 				)
 			}
 		}
 		rl.EndDrawing()
 
+		if len(game.entity_moves) > 0 {
+			undo_entry := Undo_Entry{}
+			for s, idx in game.entity_moves {
+				if s == {} {
+					continue
+				}
+				undo_entry.moved_entities[idx] = s
+			}
+			queue.enqueue(&game.undo_history, undo_entry)
+
+			clear(&game.entity_moves)
+		}
+
+
 		if game.time - game.debug.last_fps_print_time >= 1 {
-			fmt.println(fmt.tprintfln("FPS: {0}", rl.GetFPS()))
+			fmt.println(fmt.tprintf("FPS: {0}", rl.GetFPS()))
 			game.debug.last_fps_print_time = game.time
 		}
 	}
@@ -209,7 +243,7 @@ player_move :: proc(player_id: Entity_Handle) {
 	wants_to_move := rl.Vector2Length(move_dir) > 0
 	if wants_to_move {
 		move_dir = rl.Vector2Normalize(move_dir)
-		destination := player.position + vec2_scale(move_dir, TILE_SIZE)
+		destination := player.position + move_dir
 
 		prev_pos := player.position
 
@@ -220,14 +254,7 @@ player_move :: proc(player_id: Entity_Handle) {
 
 		if tilemap_can_entity_move_to(game.tilemap, player_id, prev_pos, destination) {
 			player.last_move_time = game.time
-			player.position = destination
-			tilemap_on_entity_moved(game.tilemap, player_id, prev_pos, destination)
-			player.easing = Easing {
-				from     = prev_pos,
-				to       = destination,
-				kind     = ease.Ease.Bounce_Out,
-				duration = 0.250,
-			}
+			entity_move(player.handle, player.position, destination)
 		}
 	}
 }
@@ -237,15 +264,12 @@ player_move :: proc(player_id: Entity_Handle) {
 // 0,0 is top left corner and inside the grid
 entity_spawn :: proc(info: Entity, destination: [2]f32) -> Entity_Handle {
 	info := info
-	info.position = vec2_scale(destination, TILE_SIZE)
-	info.visual_position = info.position
+	info.position = destination
+	info.visual_position = destination
 	entity_id := hm.add(&game.entities, info)
 
 	if game.tilemap != nil {
-		dest_tile, dest_tile_def, dest_tile_ok := tilemap_get_tile_world(
-			game.tilemap,
-			info.position,
-		)
+		dest_tile, dest_tile_ok := tilemap_index_vec2(game.tilemap, destination)
 		if dest_tile_ok {
 			if dest_tile.occupier == {} {
 				dest_tile.occupier = entity_id
@@ -263,7 +287,7 @@ try_push_at :: proc(
 ) -> bool {
 	tm := game.tilemap
 
-	dest_tile, dest_tile_def, dest_tile_ok := tilemap_get_tile_world(tm, at)
+	dest_tile, dest_tile_ok := tilemap_index_vec2(tm, at)
 	if !dest_tile_ok {
 		fmt.println("ERROR: Destination tile null try_push_at")
 		return false
@@ -276,24 +300,62 @@ try_push_at :: proc(
 		}
 
 		// Get the tile that the thing that is being pushed will be pushed into.
-		push_destination := occupier.position + vec2_scale(push_direction, TILE_SIZE)
-		push_tile, _, push_dest_ok := tilemap_get_tile_world(tm, push_destination)
-		fmt.println(push_tile, push_dest_ok)
+		push_destination := occupier.position + push_direction
+		push_tile, push_dest_ok := tilemap_index_vec2(tm, push_destination)
+		// fmt.println(push_tile, push_dest_ok)
 		if !push_dest_ok {
 			return false
 		}
 
 		if push_tile.occupier == {} {
-			occupier_prev_pos := occupier.position
-			occupier.position = push_destination
-			tilemap_on_entity_moved(tm, occupier.handle, occupier_prev_pos, push_destination)
-			occupier.easing = Easing {
-				from     = occupier_prev_pos,
-				to       = push_destination,
-				kind     = ease.Ease.Bounce_Out,
-				duration = 0.250,
-			}
+			entity_move(occupier.handle, occupier.position, push_destination)
 			return true
+		}
+
+		return false
+	}
+
+	return true
+}
+
+entity_move :: proc(
+	entity_id: Entity_Handle,
+	from, to: [2]f32,
+	is_undo := false,
+	no_easing := false,
+) {
+	entity := hm.get(&game.entities, entity_id)
+	entity.position = to
+	tilemap_on_entity_moved(game.tilemap, entity.handle, from, to)
+	if no_easing {
+		entity.visual_position = entity.position
+	} else {
+		entity.easing = Easing {
+			from     = from,
+			to       = to,
+			kind     = ease.Ease.Bounce_Out,
+			duration = 0.250,
+		}
+	}
+
+	if !is_undo {
+		// Add this entity move to the list of things that moved this frame.
+		append(&game.entity_moves, Entity_Move_Info{entity_id, from, to})
+	}
+}
+
+try_undo :: proc() -> bool {
+	entry, entry_ok := queue.pop_back_safe(&game.undo_history)
+	if entry_ok {
+		// Absolutely must be reversed because
+		// entries are added in "reverse"
+		// like when something is pushed.
+		// If we don't iterate in reverse, occupancy gets stomped when we undo the move.
+		#reverse for s in entry.moved_entities {
+			if s == {} {
+				continue
+			}
+			entity_move(s.entity_id, s.moved_to, s.moved_from, true)
 		}
 
 		return false

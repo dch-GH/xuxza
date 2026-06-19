@@ -100,7 +100,7 @@ tilemap_can_entity_move_to :: proc(
 	entity_id: Entity_Handle,
 	current_pos, destination: [2]f32,
 ) -> bool {
-	dest_tile, dest_tile_def, dest_tile_ok := tilemap_get_tile_world(tm, destination)
+	dest_tile, dest_tile_ok := tilemap_index_vec2(tm, destination)
 	if dest_tile_ok {
 		if dest_tile.occupier != {} {
 			occupier := hm.get(&game.entities, dest_tile.occupier)
@@ -108,7 +108,7 @@ tilemap_can_entity_move_to :: proc(
 				return false
 			} else if occupier.can_be_pushed {
 				move_direction := linalg.normalize(destination - current_pos)
-				push_destination := occupier.position + vec2_scale(move_direction, TILE_SIZE)
+				push_destination := occupier.position + move_direction
 				push_tile, _, push_dest_ok := tilemap_get_tile_world(tm, push_destination)
 				if push_tile.occupier == {} {
 					occupier.position = push_destination
@@ -129,12 +129,12 @@ tilemap_on_entity_moved :: proc(
 	prev_pos: [2]f32,
 	destination: [2]f32,
 ) {
-	prev_tile, _, prev_tile_ok := tilemap_get_tile_world(tm, prev_pos)
+	prev_tile, prev_tile_ok := tilemap_index_vec2(tm, prev_pos)
 	if prev_tile_ok {
 		prev_tile.occupier = {}
 	}
 
-	dest_tile, dest_tile_def, dest_tile_ok := tilemap_get_tile_world(tm, destination)
+	dest_tile, dest_tile_ok := tilemap_index_vec2(tm, destination)
 	if dest_tile_ok {
 		if dest_tile.occupier == {} {
 			dest_tile.occupier = entity_id
@@ -143,7 +143,7 @@ tilemap_on_entity_moved :: proc(
 }
 
 tilemap_index_xy :: proc(tm: ^Tile_Map, x, y: i32) -> (tile: ^Tile, ok: bool) {
-	if x < 0 || x > tm.width || y < 0 || y > tm.height {
+	if x < 0 || x >= tm.width || y < 0 || y >= tm.height {
 		return nil, false
 	}
 	idx := y * tm.width + x
@@ -153,9 +153,6 @@ tilemap_index_xy :: proc(tm: ^Tile_Map, x, y: i32) -> (tile: ^Tile, ok: bool) {
 tilemap_index_vec2 :: proc(tm: ^Tile_Map, pos: rl.Vector2) -> (tile: ^Tile, ok: bool) {
 	x: i32 = i32(pos.x)
 	y: i32 = i32(pos.y)
-	if x < 0 || x > tm.width || y < 0 || y > tm.height {
-		return nil, false
-	}
 
 	return tilemap_index_xy(tm, x, y)
 }
