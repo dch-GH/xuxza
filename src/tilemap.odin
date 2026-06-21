@@ -30,6 +30,7 @@ Tile_Map :: struct {
 	height:       i32,
 	tile_list:    map[Tile_ID]Tile_Def,
 	global_tiles: [dynamic]Tile,
+	goal_tile:    Tile,
 }
 
 tilemap_new :: proc(width, height: i32, allocator := context.allocator) -> ^Tile_Map {
@@ -45,7 +46,7 @@ tilemap_new :: proc(width, height: i32, allocator := context.allocator) -> ^Tile
 		for x in 0 ..< width {
 			idx := y * width + x
 			tt := Tile {
-				id = Tile_ID.Wall,
+				id = Tile_ID.None,
 				x  = x,
 				y  = y,
 			}
@@ -68,9 +69,10 @@ tilemap_draw :: proc(tilemap: ^Tile_Map) {
 	tile_pos := rl.Vector2{}
 
 	for tile in tilemap.global_tiles {
-		if tile == {} {
+		if tile == {} || tile.id == .None {
 			continue
 		}
+
 		tile_def_current, tile_def_ok := tile_list_get_def(tilemap, tile.id)
 		when ODIN_DEBUG {
 			assert(tile_def_ok)
@@ -79,19 +81,31 @@ tilemap_draw :: proc(tilemap: ^Tile_Map) {
 		tile_pos.x = f32(tile.x * TILE_SIZE)
 		tile_pos.y = f32(tile.y * TILE_SIZE)
 
-		color := rl.GRAY
-		if (tile.x + tile.y) % 2 == 0 {
-			color = rl.BLACK
-		}
+		// if (tile.x + tile.y) % 2 == 0 {
+		// 	color = rl.BLACK
+		// }
 
-		if tile.occupier != {} {
-			color = rl.RED
-		}
 
 		tile_color := tile_def_current.tint
+		if tile.occupier != {} {
+			tile_color = rl.RED
+		}
 		src_rect := tile_def_current.src_rect
 		dest_rect := rl.Rectangle{tile_pos.x, tile_pos.y, auto_cast TILE_SIZE, auto_cast TILE_SIZE}
-		rl.DrawTexturePro(game.resources.sprites["tiles"], src_rect, dest_rect, {0, 0}, 0, color)
+		rl.DrawTexturePro(
+			game.resources.sprites["tiles"],
+			src_rect,
+			dest_rect,
+			{0, 0},
+			0,
+			tile_color,
+		)
+	}
+}
+
+tilemap_clear_occupiers :: proc(tm: ^Tile_Map) {
+	for &t in tm.global_tiles {
+		t.occupier = {}
 	}
 }
 
@@ -101,6 +115,14 @@ tilemap_can_entity_move_to :: proc(
 	current_pos, destination: [2]f32,
 ) -> bool {
 	dest_tile, dest_tile_ok := tilemap_index_vec2(tm, destination)
+	def, def_ok := tile_list_get_def(game.tilemap, dest_tile.id)
+
+	if def_ok {
+		if Tile_Flag.Collide in def.flags {
+			return false
+		}
+	}
+
 	if dest_tile_ok {
 		if dest_tile.occupier != {} {
 			occupier := hm.get(&game.entities, dest_tile.occupier)
@@ -434,7 +456,7 @@ tile_list_init :: proc(tm: ^Tile_Map, allocator := context.allocator) {
 			auto_cast TILE_SIZE,
 			auto_cast TILE_SIZE,
 		},
-		tint     = rl.VIOLET,
+		tint     = rl.BLACK,
 		flags    = {.None},
 	}
 	list[Tile_ID.Wall] = Tile_Def {
@@ -445,7 +467,7 @@ tile_list_init :: proc(tm: ^Tile_Map, allocator := context.allocator) {
 			auto_cast TILE_SIZE,
 			auto_cast TILE_SIZE,
 		},
-		tint     = rl.DARKGRAY,
+		tint     = rl.GRAY,
 		flags    = {.Collide},
 	}
 
