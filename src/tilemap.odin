@@ -245,27 +245,40 @@ tilemap_get_neighbors :: proc(
 ) -> [dynamic]^Tile {
 	p := pos
 
-	left, left_def, left_ok := tilemap_get_tile_world(tm, p + vec2_scale(VEC2_LEFT, TILE_SIZE))
-	right, right_def, right_ok := tilemap_get_tile_world(tm, p + vec2_scale(VEC2_RIGHT, TILE_SIZE))
-	up, up_def, up_ok := tilemap_get_tile_world(tm, p + vec2_scale(VEC2_UP, TILE_SIZE))
-	down, down_def, down_ok := tilemap_get_tile_world(tm, p + vec2_scale(VEC2_DOWN, TILE_SIZE))
+	x := i32(p.x)
+	y := i32(p.y)
 
-	left_up, lu_def, lu_ok := tilemap_get_tile_world(
-		tm,
-		p + vec2_scale(VEC2_LEFT + VEC2_UP, TILE_SIZE),
-	)
-	right_up, ru_def, ru_ok := tilemap_get_tile_world(
-		tm,
-		p + vec2_scale(VEC2_RIGHT + VEC2_UP, TILE_SIZE),
-	)
-	left_down, ld_def, ld_ok := tilemap_get_tile_world(
-		tm,
-		p + vec2_scale(VEC2_LEFT + VEC2_DOWN, TILE_SIZE),
-	)
-	right_down, rd_def, rd_ok := tilemap_get_tile_world(
-		tm,
-		p + vec2_scale(VEC2_RIGHT + VEC2_DOWN, TILE_SIZE),
-	)
+	// left, left_def, left_ok := tilemap_get_tile_world(tm, p + vec2_scale(VEC2_LEFT, TILE_SIZE))
+	// right, right_def, right_ok := tilemap_get_tile_world(tm, p + vec2_scale(VEC2_RIGHT, TILE_SIZE))
+	// up, up_def, up_ok := tilemap_get_tile_world(tm, p + vec2_scale(VEC2_UP, TILE_SIZE))
+	// down, down_def, down_ok := tilemap_get_tile_world(tm, p + vec2_scale(VEC2_DOWN, TILE_SIZE))
+
+	left, left_ok := tilemap_index(tm, pos + VEC2_LEFT)
+	right, right_ok := tilemap_index(tm, pos + VEC2_RIGHT)
+	up, up_ok := tilemap_index(tm, pos + VEC2_UP)
+	down, down_ok := tilemap_index(tm, pos + VEC2_DOWN)
+
+	// left_up, lu_def, lu_ok := tilemap_get_tile_world(
+	// 	tm,
+	// 	p + vec2_scale(VEC2_LEFT + VEC2_UP, TILE_SIZE),
+	// )
+	// right_up, ru_def, ru_ok := tilemap_get_tile_world(
+	// 	tm,
+	// 	p + vec2_scale(VEC2_RIGHT + VEC2_UP, TILE_SIZE),
+	// )
+	// left_down, ld_def, ld_ok := tilemap_get_tile_world(
+	// 	tm,
+	// 	p + vec2_scale(VEC2_LEFT + VEC2_DOWN, TILE_SIZE),
+	// )
+	// right_down, rd_def, rd_ok := tilemap_get_tile_world(
+	// 	tm,
+	// 	p + vec2_scale(VEC2_RIGHT + VEC2_DOWN, TILE_SIZE),
+	// )
+
+	left_up, lu_ok := tilemap_index(tm, p + VEC2_LEFT + VEC2_UP)
+	right_up, ru_ok := tilemap_index(tm, p + VEC2_RIGHT + VEC2_UP)
+	left_down, ld_ok := tilemap_index(tm, p + VEC2_LEFT + VEC2_DOWN)
+	right_down, rd_ok := tilemap_index(tm, p + VEC2_RIGHT + VEC2_DOWN)
 
 	neighbors := make([dynamic]^Tile, allocator = allocator)
 

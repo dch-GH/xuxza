@@ -15,47 +15,6 @@ import "core:strings"
 import rl "vendor:raylib"
 import gl "vendor:raylib/rlgl"
 
-Entity_Handle :: hm.Handle32
-ENTITY_INVALID :: Entity_Handle{0, 0}
-
-Entity_Kind :: enum {
-	Invalid,
-	Player,
-	Rock,
-	Hole,
-}
-
-Entity_Flag :: enum {
-	NotOccupier, // goal for instance
-	IncludeInUndoHistory,
-}
-
-Render_Layer :: enum {
-	Bottom,
-	Middle,
-	Top,
-}
-
-Entity :: struct {
-	handle:                      Entity_Handle,
-	kind:                        Entity_Kind,
-	flags:                       bit_set[Entity_Flag],
-	position:                    [2]f32,
-	velocity:                    [2]f32,
-	visual_position:             [2]f32,
-	sprite_name:                 string,
-	color_tint:                  rl.Color,
-
-	// General entity stuff
-	can_be_pushed:               bool,
-	blocks_tile:                 bool,
-
-	// Player specific
-	time_spent_holding_any_move: f32,
-	last_move_time:              f32,
-	easing:                      Easing,
-}
-
 Entity_Move_Info :: struct {
 	entity_id:  Entity_Handle,
 	moved_from: [2]f32,
@@ -120,6 +79,7 @@ main :: proc() {
 
 	game.player = entity_spawn(Prefab_Player, 0, 0)
 	// Load first level
+	game.level_index = 1
 	load_level(game.level_index)
 
 	for rl.WindowShouldClose() == false {
@@ -164,7 +124,9 @@ main :: proc() {
 			}
 		}
 
-		if game.is_level_transition && game.time - game.time_level_transition_started >= 3 {
+		LEVEL_TRANSITION_TIME :: 0.5
+		if game.is_level_transition &&
+		   game.time - game.time_level_transition_started >= LEVEL_TRANSITION_TIME {
 			// load next level
 			queue.clear(&game.undo_history)
 			load_level(game.level_index)
@@ -382,6 +344,26 @@ entity_move :: proc(
 		}
 	}
 
+	if entity.kind == .Ice {
+		neighbors := tilemap_get_neighbors(
+			game.tilemap,
+			entity.position,
+			false,
+			context.temp_allocator,
+		)
+
+		for n in neighbors {
+			if hm.is_valid(game.entities, n.occupier) {
+				ent := hm.get(&game.entities, n.occupier)
+				if ent.kind == .Fire {
+					fmt.println("burn")
+				}
+
+			}
+		}
+
+	}
+
 	if !is_undo && Entity_Flag.IncludeInUndoHistory in entity.flags {
 		// Add this entity move to the list of things that moved this frame.
 		append(&game.entity_moves, Entity_Move_Info{entity_id, from, to})
@@ -510,6 +492,16 @@ load_level :: proc(index: i32) {
 			case 'r':
 				{
 					entity_spawn(Prefab_Rock, x, y)
+					t.id = .Floor
+				}
+			case 'i':
+				{
+					entity_spawn(Prefab_Ice, x, y)
+					t.id = .Floor
+				}
+			case 'f':
+				{
+					entity_spawn(Prefab_Fire, x, y)
 					t.id = .Floor
 				}
 			case 'g':
