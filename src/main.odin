@@ -15,7 +15,13 @@ import "core:strings"
 import rl "vendor:raylib"
 import gl "vendor:raylib/rlgl"
 
+Entity_State_Kind :: enum {
+	Move,
+	Destroy,
+}
+
 Entity_Move_Info :: struct {
+	kind:       Entity_State_Kind,
 	entity_id:  Entity_Handle,
 	moved_from: [2]f32,
 	moved_to:   [2]f32,
@@ -30,7 +36,7 @@ Entity_Move_Info :: struct {
 UNDO_ENTRY_STATE_BUFFER_SIZE :: 32
 UNDO_HISTORY_LENGTH :: 256
 Undo_Entry :: struct {
-	moved_entities: [UNDO_ENTRY_STATE_BUFFER_SIZE]Entity_Move_Info,
+	entity_states: [UNDO_ENTRY_STATE_BUFFER_SIZE]Entity_Move_Info,
 }
 
 Easing :: struct {
@@ -54,7 +60,7 @@ Game_Context :: struct {
 	tilemap:                       ^Tile_Map,
 	debug:                         Debug_Info,
 	undo_history:                  queue.Queue(Undo_Entry),
-	entity_moves:                  [dynamic; UNDO_ENTRY_STATE_BUFFER_SIZE]Entity_Move_Info,
+	entity_state_buffer:           [dynamic; UNDO_ENTRY_STATE_BUFFER_SIZE]Entity_Move_Info,
 	last_undo_time:                f32,
 	undo_repeat_threshold_timer:   f32,
 	level_index:                   i32,
@@ -77,9 +83,9 @@ main :: proc() {
 	// Add the "null" 0th entity.
 	// entity_spawn(Entity{kind = .Invalid}, 0, 0)
 
-	game.player = entity_spawn(Prefab_Player, 0, 0)
+	// game.player = entity_spawn(Prefab_Player, 0, 0)
 	// Load first level
-	game.level_index = 1
+	game.level_index = 0
 	load_level(game.level_index)
 
 	for rl.WindowShouldClose() == false {
@@ -128,6 +134,8 @@ main :: proc() {
 		if game.is_level_transition &&
 		   game.time - game.time_level_transition_started >= LEVEL_TRANSITION_TIME {
 			// load next level
+			hm.clear(&game.entities)
+			tilemap_clear_occupiers(game.tilemap)
 			queue.clear(&game.undo_history)
 			load_level(game.level_index)
 			game.is_level_transition = false
@@ -137,7 +145,7 @@ main :: proc() {
 		screen_h := cast(i32)rl.GetScreenHeight()
 
 		rl.BeginDrawing()
-		rl.ClearBackground(rl.DARKGRAY)
+		rl.ClearBackground(rl.ColorBrightness(rl.DARKPURPLE, -0.5))
 		{
 			tilemap_draw(game.tilemap)
 
@@ -152,9 +160,16 @@ main :: proc() {
 					if easing.time >= 1.0 {
 						entity.visual_position = easing.to
 						entity.easing = {}
+						if entity.disable_after_easing {
+							entity.disabled = true
+							entity.disable_after_easing = false
+						}
 					}
 				}
 
+				if entity.disabled {
+					continue
+				}
 				rl.DrawTextureV(
 					game.resources.sprites[entity.sprite_name],
 					vec2_scale(entity.visual_position, TILE_SIZE),
@@ -164,19 +179,18 @@ main :: proc() {
 		}
 		rl.EndDrawing()
 
-		if len(game.entity_moves) > 0 {
+		if len(game.entity_state_buffer) > 0 {
 			undo_entry := Undo_Entry{}
-			for s, idx in game.entity_moves {
+			for s, idx in game.entity_state_buffer {
 				if s == {} {
 					continue
 				}
-				undo_entry.moved_entities[idx] = s
+				undo_entry.entity_states[idx] = s
 			}
 			queue.enqueue(&game.undo_history, undo_entry)
 
-			clear(&game.entity_moves)
+			clear(&game.entity_state_buffer)
 		}
-
 
 		if game.time - game.debug.last_fps_print_time >= 1 {
 			fmt.println(fmt.tprintf("FPS: {0}", rl.GetFPS()))
@@ -306,6 +320,24 @@ entity_spawn :: proc(info: Entity, x, y: i32) -> Entity_Handle {
 	return entity_id
 }
 
+entity_delete :: proc(handle: Entity_Handle) {
+	if !hm.is_valid(game.entities, handle) {
+		return
+	}
+
+	ent := hm.get(&game.entities, handle)
+	when ODIN_DEBUG {
+		assert(ent != nil)
+	}
+
+	if Entity_Flag.NotOccupier in ent.flags {
+		return
+	}
+
+	tilemap_vacate_vec2(game.tilemap, ent.position)
+	hm.remove(&game.entities, handle)
+}
+
 entity_move :: proc(
 	entity_id: Entity_Handle,
 	from, to: [2]f32,
@@ -336,8 +368,7 @@ entity_move :: proc(
 		}
 		if entity.position == goal_pos {
 			fmt.println("Win level")
-			hm.clear(&game.entities)
-			tilemap_clear_occupiers(game.tilemap)
+
 			game.is_level_transition = true
 			game.time_level_transition_started = game.time
 			game.level_index += 1
@@ -354,19 +385,25 @@ entity_move :: proc(
 
 		for n in neighbors {
 			if hm.is_valid(game.entities, n.occupier) {
-				ent := hm.get(&game.entities, n.occupier)
-				if ent.kind == .Fire {
-					fmt.println("burn")
-				}
+				neighbor_ent := hm.get(&game.entities, n.occupier)
+				if neighbor_ent.kind == .Fire {
+					fmt.println("Burn")
+					entity.disable_after_easing = true
+					tilemap_vacate_vec2(game.tilemap, entity.position)
+					append(
+						&game.entity_state_buffer,
+						Entity_Move_Info{.Destroy, entity_id, {}, {}},
+					)
 
+				}
 			}
 		}
-
 	}
 
 	if !is_undo && Entity_Flag.IncludeInUndoHistory in entity.flags {
 		// Add this entity move to the list of things that moved this frame.
-		append(&game.entity_moves, Entity_Move_Info{entity_id, from, to})
+		append(&game.entity_state_buffer, Entity_Move_Info{.Move, entity_id, from, to})
+
 	}
 }
 
@@ -427,11 +464,19 @@ try_undo :: proc() -> bool {
 		// entries are added in "reverse"
 		// like when something is pushed.
 		// If we don't iterate in reverse, occupancy gets stomped when we undo the move.
-		#reverse for s in entry.moved_entities {
+		#reverse for s in entry.entity_states {
 			if s == {} {
 				continue
 			}
-			entity_move(s.entity_id, s.moved_to, s.moved_from, true)
+
+			if s.kind == .Move {
+				entity_move(s.entity_id, s.moved_to, s.moved_from, true)
+			}
+
+			if s.kind == .Destroy {
+				x := hm.get(&game.entities, s.entity_id)
+				x.disabled = false
+			}
 		}
 
 		return false
@@ -479,14 +524,8 @@ load_level :: proc(index: i32) {
 			case 'p':
 				{
 					dest := rl.Vector2{auto_cast x, auto_cast y}
-					if !hm.is_valid(game.entities, game.player) {
-						game.player = entity_spawn(Prefab_Player, x, y)
-						entity_move(game.player, dest, dest)
-					} else {
-						// Just move the fucker
-						player := hm.get(&game.entities, game.player)
-						entity_move(game.player, {auto_cast x, auto_cast y}, dest, true)
-					}
+					game.player = entity_spawn(Prefab_Player, x, y)
+					entity_move(game.player, dest, dest)
 					t.id = .Floor
 				}
 			case 'r':

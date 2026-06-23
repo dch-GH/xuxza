@@ -21,6 +21,7 @@ Entity :: struct {
 	handle:                      Entity_Handle,
 	kind:                        Entity_Kind,
 	flags:                       bit_set[Entity_Flag],
+	disabled:                    bool,
 	position:                    [2]f32,
 	velocity:                    [2]f32,
 	visual_position:             [2]f32,
@@ -35,6 +36,7 @@ Entity :: struct {
 	time_spent_holding_any_move: f32,
 	last_move_time:              f32,
 	easing:                      Easing,
+	disable_after_easing:        bool,
 }
 
 Entity_Kind :: enum {

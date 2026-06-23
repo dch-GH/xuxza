@@ -20,6 +20,8 @@ SPRITE_NAMES: []string : {
 	"tiles",
 	"ice",
 	"fire",
+	"brick_wall",
+	"white_square",
 }
 
 Resources :: struct {

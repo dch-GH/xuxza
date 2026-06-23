@@ -41,7 +41,6 @@ smooth_lerp :: proc {
 	smooth_lerp_v2,
 }
 
-
 VEC_ZERO :: rl.Vector3(0)
 DIR_UP :: rl.Vector3{0, 1, 0}
 DIR_FWD :: rl.Vector3{0, 0, 1}

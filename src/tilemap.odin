@@ -1,6 +1,7 @@
 package main
 
 import hm "core:container/handle_map"
+import "core:debug/trace"
 import "core:fmt"
 import math "core:math"
 import "core:math/linalg"
@@ -10,7 +11,6 @@ import sdl "vendor:sdl3"
 
 TILEMAP_DEBUG :: false
 
-do_draw_fov := true
 CHUNK_SIZE: i32 : 8
 COLOR_CHUNK_DEBUG :: rl.Color{155, 150, 5, 255}
 
@@ -81,15 +81,21 @@ tilemap_draw :: proc(tilemap: ^Tile_Map) {
 		tile_pos.x = f32(tile.x * TILE_SIZE)
 		tile_pos.y = f32(tile.y * TILE_SIZE)
 
-		// if (tile.x + tile.y) % 2 == 0 {
-		// 	color = rl.BLACK
+		tile_color := tile_def_current.tint
+
+
+		if (tile.x + tile.y) % 2 == 0 {
+			amount: f32 = -0.25
+			if tile.id == .Floor {
+				amount = -0.5
+			}
+			tile_color = rl.ColorBrightness(tile_color, amount)
+		}
+
+		// if tile.occupier != {} {
+		// 	tile_color = rl.RED
 		// }
 
-
-		tile_color := tile_def_current.tint
-		if tile.occupier != {} {
-			tile_color = rl.RED
-		}
 		src_rect := tile_def_current.src_rect
 		dest_rect := rl.Rectangle{tile_pos.x, tile_pos.y, auto_cast TILE_SIZE, auto_cast TILE_SIZE}
 		rl.DrawTexturePro(
@@ -100,12 +106,25 @@ tilemap_draw :: proc(tilemap: ^Tile_Map) {
 			0,
 			tile_color,
 		)
+
 	}
 }
 
 tilemap_clear_occupiers :: proc(tm: ^Tile_Map) {
 	for &t in tm.global_tiles {
 		t.occupier = {}
+	}
+}
+
+tilemap_vacate :: proc(tm: ^Tile_Map, x, y: i32) {
+	destination := rl.Vector2{cast(f32)x, cast(f32)y}
+	tilemap_vacate_vec2(game.tilemap, destination)
+}
+
+tilemap_vacate_vec2 :: proc(tm: ^Tile_Map, pos: [2]f32) {
+	dest_tile, dest_tile_ok := tilemap_index_vec2(tm, pos)
+	if dest_tile_ok {
+		dest_tile.occupier = {}
 	}
 }
 
@@ -463,24 +482,14 @@ tile_list_init :: proc(tm: ^Tile_Map, allocator := context.allocator) {
 	list := make(map[Tile_ID]Tile_Def, allocator)
 	list[Tile_ID.Floor] = Tile_Def {
 		gid      = 1,
-		src_rect = rl.Rectangle {
-			auto_cast TILE_SIZE,
-			auto_cast TILE_SIZE,
-			auto_cast TILE_SIZE,
-			auto_cast TILE_SIZE,
-		},
-		tint     = rl.BLACK,
+		src_rect = rl.Rectangle{auto_cast TILE_SIZE, 0, auto_cast TILE_SIZE, auto_cast TILE_SIZE},
+		tint     = rl.WHITE,
 		flags    = {.None},
 	}
 	list[Tile_ID.Wall] = Tile_Def {
 		gid      = 2,
-		src_rect = rl.Rectangle {
-			auto_cast TILE_SIZE * 2,
-			auto_cast TILE_SIZE * 2,
-			auto_cast TILE_SIZE,
-			auto_cast TILE_SIZE,
-		},
-		tint     = rl.GRAY,
+		src_rect = rl.Rectangle{0, 0, auto_cast TILE_SIZE, auto_cast TILE_SIZE},
+		tint     = rl.ColorBrightness(rl.BLUE, -0.65),
 		flags    = {.Collide},
 	}
 
