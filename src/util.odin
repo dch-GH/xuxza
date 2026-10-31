@@ -41,7 +41,7 @@ smooth_lerp :: proc {
 	smooth_lerp_v2,
 }
 
-VEC_ZERO :: rl.Vector3(0)
+VEC_ZERO :: rl.Vector3{0,0,0}
 DIR_UP :: rl.Vector3{0, 1, 0}
 DIR_FWD :: rl.Vector3{0, 0, 1}
 DIR_RIGHT :: rl.Vector3{1, 0, 0}
@@ -126,4 +126,3 @@ vec2_almost_eq :: proc(a, b: rl.Vector2, difference: f32 = 0.01) -> bool {
 vec2_round :: proc(a: rl.Vector2) -> rl.Vector2 {
 	return rl.Vector2{math.round(a.x), math.round(a.y)}
 }
-
