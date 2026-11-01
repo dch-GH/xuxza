@@ -41,34 +41,34 @@ smooth_lerp :: proc {
 	smooth_lerp_v2,
 }
 
-VEC_ZERO :: rl.Vector3{0,0,0}
-DIR_UP :: rl.Vector3{0, 1, 0}
-DIR_FWD :: rl.Vector3{0, 0, 1}
-DIR_RIGHT :: rl.Vector3{1, 0, 0}
+VEC_ZERO :: Vec3{0, 0, 0}
+DIR_UP :: Vec3{0, 1, 0}
+DIR_FWD :: Vec3{0, 0, 1}
+DIR_RIGHT :: Vec3{1, 0, 0}
 
-VEC2_ZERO :: rl.Vector2{0, 0}
-VEC2_LEFT :: rl.Vector2{-1, 0}
-VEC2_RIGHT :: rl.Vector2{1, 0}
-VEC2_UP :: rl.Vector2{0, -1}
-VEC2_DOWN :: rl.Vector2{0, 1}
+VEC2_ZERO :: Vec2{0, 0}
+VEC2_LEFT :: Vec2{-1, 0}
+VEC2_RIGHT :: Vec2{1, 0}
+VEC2_UP :: Vec2{0, -1}
+VEC2_DOWN :: Vec2{0, 1}
 
 Line :: struct {
-	a: rl.Vector2,
-	b: rl.Vector2,
+	a: Vec2,
+	b: Vec2,
 }
 
-vec2_dir :: proc(a, b: rl.Vector2) -> rl.Vector2 {
-	return rl.Vector2{b.x - a.x, b.y - a.y}
+vec2_dir :: proc(a, b: Vec2) -> Vec2 {
+	return Vec2{b.x - a.x, b.y - a.y}
 }
 
-vec2_scale_f32 :: proc(v: rl.Vector2, a: f32) -> rl.Vector2 {
+vec2_scale_f32 :: proc(v: Vec2, a: f32) -> Vec2 {
 	b := v
 	b.x *= a
 	b.y *= a
 	return b
 }
 
-vec2_scale_i32 :: proc(v: rl.Vector2, a: i32) -> rl.Vector2 {
+vec2_scale_i32 :: proc(v: Vec2, a: i32) -> Vec2 {
 	b := v
 	b.x *= f32(a)
 	b.y *= f32(a)
@@ -80,9 +80,9 @@ vec2_scale :: proc {
 	vec2_scale_i32,
 }
 
-vec2_closest_point_on_line :: proc(a, b, p: rl.Vector2) -> rl.Vector2 {
-	ab := rl.Vector2{b.x - a.x, b.y - a.y}
-	ap := rl.Vector2{p.x - a.x, p.y - a.y}
+vec2_closest_point_on_line :: proc(a, b, p: Vec2) -> Vec2 {
+	ab := Vec2{b.x - a.x, b.y - a.y}
+	ap := Vec2{p.x - a.x, p.y - a.y}
 
 	dot_ap_ab := linalg.dot(ap, ab)
 	// dotAPAB := AP.X*AB.X + AP.Y*AB.Y
@@ -95,12 +95,12 @@ vec2_closest_point_on_line :: proc(a, b, p: rl.Vector2) -> rl.Vector2 {
 	t := linalg.clamp(dot_ap_ab / dot_ab_ab, 0, 1)
 
 	// Closest point on the line to P
-	closestPoint := rl.Vector2{a.x + t * ab.x, a.y + t * ab.y}
+	closestPoint := Vec2{a.x + t * ab.x, a.y + t * ab.y}
 
 	return closestPoint
 }
 
-vec2_rand :: proc(scale: f32 = 1.0, min: f32 = 0.0) -> rl.Vector2 {
+vec2_rand :: proc(scale: f32 = 1.0, min: f32 = 0.0) -> Vec2 {
 	x := rand.float32_range(-scale, scale)
 	y := rand.float32_range(-scale, scale)
 	if x < 0 {
@@ -114,15 +114,15 @@ vec2_rand :: proc(scale: f32 = 1.0, min: f32 = 0.0) -> rl.Vector2 {
 	} else {
 		y += min
 	}
-	return rl.Vector2{x, y}
+	return Vec2{x, y}
 }
 
-vec2_almost_eq :: proc(a, b: rl.Vector2, difference: f32 = 0.01) -> bool {
+vec2_almost_eq :: proc(a, b: Vec2, difference: f32 = 0.01) -> bool {
 	x := math.abs(a.x - b.y)
 	y := math.abs(a.y - b.y)
 	return x - x <= difference && y - y <= difference
 }
 
-vec2_round :: proc(a: rl.Vector2) -> rl.Vector2 {
-	return rl.Vector2{math.round(a.x), math.round(a.y)}
+vec2_round :: proc(a: Vec2) -> Vec2 {
+	return Vec2{math.round(a.x), math.round(a.y)}
 }

@@ -17,7 +17,7 @@ COLOR_CHUNK_DEBUG :: rl.Color{155, 150, 5, 255}
 
 DDA_Raycast :: struct {
 	hit:          bool,
-	hit_position: rl.Vector2,
+	hit_position: Vec2,
 	tile:         ^Tile,
 }
 
@@ -67,7 +67,7 @@ tilemap_delete :: proc(tilemap: ^Tile_Map, allocator := context.allocator) {
 tilemap_draw :: proc(tilemap: ^Tile_Map) {
 	chunk_rect := rl.Rectangle{}
 	tile_rect := rl.Rectangle{}
-	tile_pos := rl.Vector3{}
+	tile_pos := Vec3{}
 
 	for tile in tilemap.global_tiles {
 		if tile == {} || tile.id == .None {
@@ -109,8 +109,8 @@ tilemap_draw :: proc(tilemap: ^Tile_Map) {
 		// 	tile_color,
 		// )
 
-		tile_size := rl.Vector3(1 * TILE_SIZE)
-		rl.DrawCubeV(tile_pos, tile_size, tile_color)
+		tile_size := Vec3(1 * TILE_SIZE)
+		// rl.DrawCubeV(tile_pos, tile_size, tile_color)
 
 	}
 }
@@ -122,7 +122,7 @@ tilemap_clear_occupiers :: proc(tm: ^Tile_Map) {
 }
 
 tilemap_vacate :: proc(tm: ^Tile_Map, x, y: i32) {
-	destination := rl.Vector2{cast(f32)x, cast(f32)y}
+	destination := Vec2{cast(f32)x, cast(f32)y}
 	tilemap_vacate_vec2(game.tilemap, destination)
 }
 
@@ -149,8 +149,8 @@ tilemap_can_entity_move_to :: proc(
 
 	if dest_tile_ok {
 		if dest_tile.occupier != {} {
-			occupier := ecs.get_component(&game.world, dest_tile.occupier, Actor)
-			can_be_pushed := ecs.has_component(&game.world, dest_tile.occupier, Pushable)
+			occupier := ecs.get_component(game.world, dest_tile.occupier, Actor)
+			can_be_pushed := ecs.has_component(game.world, dest_tile.occupier, Pushable)
 			if occupier.blocks_tile && !can_be_pushed {
 				return false
 			} else if can_be_pushed {
@@ -197,7 +197,7 @@ tilemap_index_xy :: proc(tm: ^Tile_Map, x, y: i32) -> (tile: ^Tile, ok: bool) {
 	return &tm.global_tiles[idx], true
 }
 
-tilemap_index_vec2 :: proc(tm: ^Tile_Map, pos: rl.Vector2) -> (tile: ^Tile, ok: bool) {
+tilemap_index_vec2 :: proc(tm: ^Tile_Map, pos: Vec2) -> (tile: ^Tile, ok: bool) {
 	x: i32 = i32(pos.x)
 	y: i32 = i32(pos.y)
 
@@ -209,14 +209,8 @@ tilemap_index :: proc {
 	tilemap_index_vec2,
 }
 
-tilemap_world_to_tile :: proc(
-	tm: ^Tile_Map,
-	pos: rl.Vector2,
-) -> (
-	converted: rl.Vector2,
-	ok: bool,
-) {
-	tile := rl.Vector2{}
+tilemap_world_to_tile :: proc(tm: ^Tile_Map, pos: Vec2) -> (converted: Vec2, ok: bool) {
+	tile := Vec2{}
 	tile.x = math.trunc(pos.x / f32(TILE_SIZE))
 	tile.y = math.trunc(pos.y / f32(TILE_SIZE))
 	if tile.x < 0 || tile.x > f32(tm.width) || tile.y < 0 || tile.y > f32(tm.height) {
@@ -227,7 +221,7 @@ tilemap_world_to_tile :: proc(
 
 tilemap_get_tile_world :: proc(
 	tm: ^Tile_Map,
-	pos: rl.Vector2,
+	pos: Vec2,
 ) -> (
 	tile: ^Tile,
 	def: Tile_Def,
@@ -264,7 +258,7 @@ tilemap_get_tile_world :: proc(
 
 tilemap_get_neighbors :: proc(
 	tm: ^Tile_Map,
-	pos: rl.Vector2,
+	pos: Vec2,
 	include_diagonal := false,
 	allocator := context.allocator,
 ) -> [dynamic]^Tile {
@@ -346,7 +340,7 @@ tilemap_get_neighbors :: proc(
 
 tilemap_dda_raycast :: proc(
 	tm: ^Tile_Map,
-	from, to: rl.Vector2,
+	from, to: Vec2,
 	max_distance: f32 = 1000,
 	allocator := context.allocator,
 ) -> DDA_Raycast {
@@ -364,7 +358,7 @@ tilemap_dda_raycast :: proc(
 	dir := linalg.normalize(to - from)
 
 	UNIT :: f32(1)
-	ray_step_size: rl.Vector2
+	ray_step_size: Vec2
 	ray_step_size.x = math.sqrt(UNIT + (dir.y / dir.x) * (dir.y / dir.x))
 	ray_step_size.y = math.sqrt(UNIT + (dir.x / dir.y) * (dir.x / dir.y))
 
@@ -376,8 +370,8 @@ tilemap_dda_raycast :: proc(
 
 	map_check := from_array_space
 
-	side_dist := rl.Vector2{}
-	step := rl.Vector2{}
+	side_dist := Vec2{}
+	step := Vec2{}
 	if dir.x < 0 {
 		step.x = -UNIT
 		side_dist.x = (from.x - f32(map_check.x)) * ray_step_size.x
@@ -471,8 +465,8 @@ tile_size_i32 :: proc() -> i32 {
 	return TILE_SIZE
 }
 
-tile_center_offset :: proc(pos: rl.Vector2) -> rl.Vector2 {
-	return pos + rl.Vector2{f32(TILE_CENTER_OFFSET), f32(TILE_CENTER_OFFSET)}
+tile_center_offset :: proc(pos: Vec2) -> Vec2 {
+	return pos + Vec2{f32(TILE_CENTER_OFFSET), f32(TILE_CENTER_OFFSET)}
 }
 
 tile_def_from_gid :: proc(tm: ^Tile_Map, gid: u32) -> (def: Tile_Def, tileid: Tile_ID, ok: bool) {

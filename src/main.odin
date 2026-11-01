@@ -16,7 +16,6 @@ import ecs "odecs/src"
 import gl "vendor:OpenGL"
 import b3 "vendor:box3d"
 import "vendor:glfw"
-import rl "vendor:raylib"
 
 Vec2 :: [2]f32
 Vec3 :: [3]f32
@@ -66,13 +65,13 @@ Rendering_Info :: struct {
 }
 
 Game_Context :: struct {
+	default_shader:                Shader_Program,
 	resources:                     Resources,
 	render:                        Rendering_Info,
-	world:                         ecs.World,
+	world:                         ^ecs.World,
 	input:                         Input,
 	delta_time:                    f32,
 	time:                          f32,
-	camera:                        rl.Camera3D,
 	player:                        ecs.EntityID,
 	tilemap:                       ^Tile_Map,
 	debug:                         Debug_Info,
@@ -83,6 +82,7 @@ Game_Context :: struct {
 	level_index:                   i32,
 	is_level_transition:           bool,
 	time_level_transition_started: f32,
+	mouse_lock:                    bool,
 }
 
 game: ^Game_Context
@@ -95,7 +95,8 @@ main :: proc() {
 	start_height: i32 = 900
 
 	game = new(Game_Context)
-	game.resources = resources_load_all()
+	game.world = ecs.create_world()
+	// game.resources = resources_load_all()
 	game.render = {
 		window = glfw.CreateWindow(start_width, start_width, "xuxza", nil, nil),
 		width  = start_width,
@@ -122,66 +123,100 @@ main :: proc() {
 	gl.Enable(gl.CULL_FACE)
 	gl.CullFace(gl.BACK)
 
+	default_shader_id, default_shader_ok := gl.load_shaders(
+		"resources/shaders/default.vert.glsl",
+		"resources/shaders/default.frag.glsl",
+	)
+	assert(default_shader_ok)
+	game.default_shader = default_shader_id
 
 	queue.init(&game.undo_history, UNDO_HISTORY_LENGTH)
 
-	game.camera = rl.Camera3D {
-		fovy       = math.RAD_PER_DEG * 90,
-		projection = rl.CameraProjection.PERSPECTIVE,
-		target     = {0, 0, 0},
-		position   = {0, 128, -64},
-		up         = DIR_UP,
-	}
-
-	// game.player = entity_spawn(Prefab_Player, 0, 0)
+	game.player = spawn_player({0, 0})
 	// Load first level
 	game.level_index = 0
-	// load_level(game.level_index)
+	load_level(game.level_index)
 
 	num_frames: i32 = 0
 
 	last_frame: f64 = 0
 	frame_time: f64 = 0
 	for glfw.WindowShouldClose(game.render.window) == false {
+		defer free_all(context.temp_allocator)
 		time_now := glfw.GetTime()
 		time_now_f32 := f32(time_now)
 
 		frame_time = time_now - last_frame
 		last_frame = glfw.GetTime()
 
+		glfw.PollEvents()
+		tick_input()
+
 		game.delta_time = f32(frame_time)
-	}
 
-	for rl.WindowShouldClose() == false {
-		elapsed_time := f32(rl.GetTime())
-		game.time = elapsed_time
-		delta_time := rl.GetFrameTime()
-		game.delta_time = delta_time
-		mouse_delta := rl.GetMouseDelta()
-
-		if rl.IsKeyPressed(rl.KeyboardKey.ESCAPE) {
+		if input_pressed(.KEY_ESCAPE) {
 			break
 		}
 
+
+		if input_released(.KEY_TAB) {
+			game.mouse_lock = !game.mouse_lock
+
+			if game.mouse_lock {
+				glfw.SetInputMode(game.render.window, glfw.CURSOR, glfw.CURSOR_DISABLED)
+			} else {
+				glfw.SetInputMode(game.render.window, glfw.CURSOR, glfw.CURSOR_NORMAL)
+			}
+		}
+
+
+		w, h := glfw.GetFramebufferSize(game.render.window)
+		game.render.width = i32(w)
+		game.render.height = i32(h)
+
+		gl.Viewport(0, 0, game.render.width, game.render.height)
+		gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+		gl.ClearColor(0.1, 0, 0.2, 1)
+
+		// TODO: Fix stretching.
+		aspect_ratio := f32(game.render.width / game.render.height)
+
+		fwd := Vec3{0, 0, 1}
+		camera_position: Vec3 = {0, 32, -16}
+		view := linalg.matrix4_look_at(
+			camera_position,
+			camera_position +
+			linalg.mul(linalg.quaternion_angle_axis_f32(linalg.RAD_PER_DEG * 45, DIR_RIGHT), fwd),
+			DIR_UP,
+		)
+		projection := linalg.matrix4_perspective_f32(
+			linalg.to_radians(f32(60)),
+			aspect_ratio,
+			0.1,
+			10_000,
+		)
+
+		game.render.view_projection = projection * view
+
 		UNDO_WAIT_UNTIL_REPEAT :: 0.65
 		UNDO_REPEAT_DELAY :: 0.1
-		if rl.IsKeyDown(rl.KeyboardKey.Z) {
+		if input_held(.KEY_Z) {
 			game.undo_repeat_threshold_timer += game.delta_time
 		} else {
 			game.undo_repeat_threshold_timer = 0
 		}
 
 		if !game.is_level_transition {
-			if rl.IsKeyReleased(rl.KeyboardKey.Z) ||
+			if input_released(.KEY_Z) ||
 			   (game.undo_repeat_threshold_timer >= UNDO_WAIT_UNTIL_REPEAT &&
-					   rl.IsKeyDown(rl.KeyboardKey.Z) &&
+					   input_held(.KEY_Z) &&
 					   game.time - game.last_undo_time >= UNDO_REPEAT_DELAY) {
 				fmt.println("Undo")
 				try_undo()
 				game.last_undo_time = game.time
 			}
 
-			if rl.IsKeyReleased(rl.KeyboardKey.R) {
+			if input_released(.KEY_R) {
 				fmt.println("Restart")
 
 				for queue.len(game.undo_history) > 0 {
@@ -189,7 +224,7 @@ main :: proc() {
 				}
 			}
 
-			if ecs.entity_alive(&game.world, game.player) {
+			if ecs.entity_alive(game.world, game.player) {
 				player_move(game.player)
 			}
 		}
@@ -205,24 +240,13 @@ main :: proc() {
 			game.is_level_transition = false
 		}
 
-		screen_w := cast(i32)rl.GetScreenWidth()
-		screen_h := cast(i32)rl.GetScreenHeight()
-
-		// rl.ClearBackground(rl.ColorBrightness(rl.DARKPURPLE, -0.5))
-		rl.CameraPitch(
-			&game.camera,
-			game.delta_time * math.to_radians_f32(90),
-			false,
-			false,
-			false,
-		)
 		{
 			// rl.DrawCube(0, 16, 16, 16, rl.YELLOW)
 			// rl.DrawCubeWires({0, 0, 16}, 8, 8, 8, rl.YELLOW)
 			tilemap_draw(game.tilemap)
 
-			for arch in ecs.query(&game.world, {Actor}) {
-				actors := ecs.get_table(&game.world, arch, Actor)
+			for arch in ecs.query(game.world, {Actor}) {
+				actors := ecs.get_table(game.world, arch, Actor)
 				for idx in 0 ..< len(actors) {
 					entity := actors[idx]
 					easing := &entity.easing
@@ -236,14 +260,20 @@ main :: proc() {
 							entity.easing = {}
 
 							if entity.disable_after_easing {
-								ecs.add_component(&game.world, arch.entities[idx], Disabled{})
+								ecs.add_component(game.world, arch.entities[idx], Disabled{})
 								entity.disable_after_easing = false
 							}
 						}
 					}
 
-					if ecs.has_component(&game.world, arch.entities[idx], Disabled) {
+					if ecs.has_component(game.world, arch.entities[idx], Disabled) {
 						continue
+					}
+
+					render := ecs.get_component(game.world, arch.entities[idx], Render)
+					if render != nil {
+						render_pos: Vec3 = {entity.visual_position.x, entity.visual_position.y, 1}
+						model_render(render.model, render_pos)
 					}
 
 					// rl.DrawTextureV(
@@ -268,20 +298,26 @@ main :: proc() {
 			clear(&game.entity_state_buffer)
 		}
 
+		game.input.mouse_delta = 0
+		glfw.SwapBuffers(game.render.window)
+
 		if game.time - game.debug.last_fps_print_time >= 1 {
-			fmt.println(fmt.tprintf("FPS: {0}", rl.GetFPS()))
+			// fmt.println(fmt.tprintf("FPS: {0}", rl.GetFPS()))
 			game.debug.last_fps_print_time = game.time
 		}
+
 	}
+
+	glfw.Terminate()
 }
 
 player_move :: proc(player_id: ecs.EntityID) {
-	player_actor := ecs.get_component(&game.world, player_id, Actor)
+	player_actor := ecs.get_component(game.world, player_id, Actor)
 	if player_actor == nil {
 		panic("player is invalid lole")
 	}
 
-	player := ecs.get_component(&game.world, player_id, Player)
+	player := ecs.get_component(game.world, player_id, Player)
 
 	if player_actor.easing != {} && player_actor.easing.time < 0.15 {
 		return
@@ -289,48 +325,48 @@ player_move :: proc(player_id: ecs.EntityID) {
 	dt := game.delta_time
 
 	AUTO_MOVE_RATE :: 0.05
-	move_dir := rl.Vector2(0)
+	move_dir := Vec2(0)
 
-	multi_bind_pressed :: proc(keys: ..rl.KeyboardKey) -> bool {
+	multi_bind_pressed :: proc(keys: ..Input_Key) -> bool {
 		any_down := false
 		for k in keys {
-			any_down |= rl.IsKeyPressed(k)
+			any_down |= input_pressed(k)
 		}
 
 		return any_down
 	}
 
-	multi_bind_down :: proc(keys: ..rl.KeyboardKey) -> bool {
+	multi_bind_down :: proc(keys: ..Input_Key) -> bool {
 		any_down := false
 		for k in keys {
-			any_down |= rl.IsKeyDown(k)
+			any_down |= input_held(k)
 		}
 
 		return any_down
 	}
 
-	multi_bind_released :: proc(keys: ..rl.KeyboardKey) -> bool {
+	multi_bind_released :: proc(keys: ..Input_Key) -> bool {
 		any_down := false
 		for k in keys {
-			any_down |= rl.IsKeyReleased(k)
+			any_down |= input_released(k)
 		}
 
 		return any_down
 	}
 
-	if multi_bind_down(rl.KeyboardKey.W, rl.KeyboardKey.UP) ||
-	   multi_bind_down(rl.KeyboardKey.S, rl.KeyboardKey.DOWN) ||
-	   multi_bind_down(rl.KeyboardKey.A, rl.KeyboardKey.LEFT) ||
-	   multi_bind_down(rl.KeyboardKey.D, rl.KeyboardKey.RIGHT) {
+	if multi_bind_down(.KEY_W, .KEY_UP) ||
+	   multi_bind_down(.KEY_S, .KEY_DOWN) ||
+	   multi_bind_down(.KEY_A, .KEY_LEFT) ||
+	   multi_bind_down(.KEY_D, .KEY_RIGHT) {
 		player.time_spent_holding_any_move += dt
 	} else {
 		player.time_spent_holding_any_move = 0
 	}
 
-	if multi_bind_released(rl.KeyboardKey.W, rl.KeyboardKey.UP) ||
-	   multi_bind_released(rl.KeyboardKey.S, rl.KeyboardKey.DOWN) ||
-	   multi_bind_released(rl.KeyboardKey.A, rl.KeyboardKey.LEFT) ||
-	   multi_bind_released(rl.KeyboardKey.D, rl.KeyboardKey.RIGHT) {
+	if multi_bind_released(.KEY_W, .KEY_UP) ||
+	   multi_bind_released(.KEY_S, .KEY_DOWN) ||
+	   multi_bind_released(.KEY_A, .KEY_LEFT) ||
+	   multi_bind_released(.KEY_D, .KEY_RIGHT) {
 		player.time_spent_holding_any_move = 0
 	}
 
@@ -338,23 +374,22 @@ player_move :: proc(player_id: ecs.EntityID) {
 		game.time - player.last_move_time >= AUTO_MOVE_RATE &&
 		player.time_spent_holding_any_move >= 0.250
 
-	if multi_bind_pressed(rl.KeyboardKey.W, rl.KeyboardKey.UP) ||
-	   (multi_bind_down(rl.KeyboardKey.W, rl.KeyboardKey.UP) && can_auto_move) {
+	if multi_bind_pressed(.KEY_W, .KEY_UP) || (multi_bind_down(.KEY_W, .KEY_UP) && can_auto_move) {
 		move_dir.y = -1
-	} else if multi_bind_pressed(rl.KeyboardKey.S, rl.KeyboardKey.DOWN) ||
-	   (multi_bind_down(rl.KeyboardKey.S, rl.KeyboardKey.DOWN) && can_auto_move) {
+	} else if multi_bind_pressed(.KEY_S, .KEY_DOWN) ||
+	   (multi_bind_down(.KEY_S, .KEY_DOWN) && can_auto_move) {
 		move_dir.y = 1
-	} else if multi_bind_pressed(rl.KeyboardKey.A, rl.KeyboardKey.LEFT) ||
-	   (multi_bind_down(rl.KeyboardKey.A, rl.KeyboardKey.LEFT) && can_auto_move) {
+	} else if multi_bind_pressed(.KEY_A, .KEY_LEFT) ||
+	   (multi_bind_down(.KEY_A, .KEY_LEFT) && can_auto_move) {
 		move_dir.x = -1
-	} else if multi_bind_pressed(rl.KeyboardKey.D, rl.KeyboardKey.RIGHT) ||
-	   (multi_bind_down(rl.KeyboardKey.D, rl.KeyboardKey.RIGHT) && can_auto_move) {
+	} else if multi_bind_pressed(.KEY_D, .KEY_RIGHT) ||
+	   (multi_bind_down(.KEY_D, .KEY_RIGHT) && can_auto_move) {
 		move_dir.x = 1
 	}
 
-	wants_to_move := rl.Vector2Length(move_dir) > 0
+	wants_to_move := linalg.length(move_dir) > 0
 	if wants_to_move {
-		move_dir = rl.Vector2Normalize(move_dir)
+		move_dir = linalg.normalize(move_dir)
 		destination := player_actor.position + move_dir
 
 		prev_pos := player_actor.position
@@ -375,8 +410,8 @@ player_move :: proc(player_id: ecs.EntityID) {
 // E.g. : right 2, down 4
 // 0,0 is top left corner and inside the grid
 entity_spawn :: proc(x, y: i32, try_occupy_tile := true) -> ecs.EntityID {
-	destination := rl.Vector2{f32(x), f32(y)}
-	entity_id := ecs.add_entity(&game.world, Actor{position = destination})
+	destination := Vec2{f32(x), f32(y)}
+	entity_id := ecs.add_entity(game.world, Actor{position = destination})
 
 	if try_occupy_tile && game.tilemap != nil {
 		dest_tile, dest_tile_ok := tilemap_index_vec2(game.tilemap, destination)
@@ -392,18 +427,17 @@ entity_spawn :: proc(x, y: i32, try_occupy_tile := true) -> ecs.EntityID {
 
 entity_delete :: proc(entity_id: ecs.EntityID) {
 	when ODIN_DEBUG {
-		ecs.entity_alive(&game.world, entity_id)
-		assert(ent != nil)
+		ecs.entity_alive(game.world, entity_id)
 	}
 
-	if ecs.has_component(&game.world, entity_id, Does_Not_Occupy_Tile) {
-		ecs.remove_entity(&game.world, entity_id)
+	if ecs.has_component(game.world, entity_id, Does_Not_Occupy_Tile) {
+		ecs.remove_entity(game.world, entity_id)
 		return
 	}
 
-	actor := ecs.get_component(&game.world, entity_id, Actor)
+	actor := ecs.get_component(game.world, entity_id, Actor)
 	tilemap_vacate_vec2(game.tilemap, actor.position)
-	ecs.remove_entity(&game.world, entity_id)
+	ecs.remove_entity(game.world, entity_id)
 }
 
 entity_move :: proc(
@@ -412,11 +446,11 @@ entity_move :: proc(
 	is_undo := false,
 	no_easing := false,
 ) {
-	if !ecs.entity_alive(&game.world, entity_id) {
+	if !ecs.entity_alive(game.world, entity_id) {
 		return
 	}
 
-	entity := ecs.get_component(&game.world, entity_id, Actor)
+	entity := ecs.get_component(game.world, entity_id, Actor)
 	entity.position = to
 	tilemap_on_entity_moved(game.tilemap, entity_id, from, to)
 	if no_easing {
@@ -431,7 +465,7 @@ entity_move :: proc(
 	}
 
 	// if entity.kind == .Rock {
-	// 	goal_pos := rl.Vector2 {
+	// 	goal_pos := Vec2 {
 	// 		cast(f32)game.tilemap.goal_tile.x,
 	// 		cast(f32)game.tilemap.goal_tile.y,
 	// 	}
@@ -469,7 +503,7 @@ entity_move :: proc(
 	// 	}
 	// }
 
-	if !is_undo && !ecs.has_component(&game.world, entity_id, Do_Not_Include_In_Undo_History) {
+	if !is_undo && !ecs.has_component(game.world, entity_id, Do_Not_Include_In_Undo_History) {
 		// Add this entity move to the list of things that moved this frame.
 		append(&game.entity_state_buffer, Entity_Move_Info{.Move, entity_id, from, to})
 
@@ -487,11 +521,11 @@ try_push_at :: proc(pusher: ecs.EntityID, pusher_pos, at: [2]f32, push_direction
 
 	if dest_tile.occupier != {} {
 		occupier := dest_tile.occupier
-		if !ecs.has_component(&game.world, dest_tile.occupier, Pushable) {
+		if !ecs.has_component(game.world, dest_tile.occupier, Pushable) {
 			return false
 		}
 
-		dest_actor := ecs.get_component(&game.world, dest_tile.occupier, Actor)
+		dest_actor := ecs.get_component(game.world, dest_tile.occupier, Actor)
 
 		// Get the tile that the thing that is being pushed will be pushed into.
 		push_destination := dest_actor.position + push_direction
@@ -513,7 +547,7 @@ try_push_at :: proc(pusher: ecs.EntityID, pusher_pos, at: [2]f32, push_direction
 		if push_tile.occupier == {} {
 			entity_move(occupier, dest_actor.position, push_destination)
 			return true
-		} else if ecs.has_component(&game.world, occupier, Does_Not_Occupy_Tile) {
+		} else if ecs.has_component(game.world, occupier, Does_Not_Occupy_Tile) {
 			entity_move(occupier, dest_actor.position, push_destination)
 			return true
 		}
@@ -541,7 +575,7 @@ try_undo :: proc() -> bool {
 			}
 
 			if s.kind == .Destroy {
-				ecs.remove_component(&game.world, s.entity_id, Disabled)
+				ecs.remove_component(game.world, s.entity_id, Disabled)
 			}
 		}
 
@@ -551,74 +585,74 @@ try_undo :: proc() -> bool {
 	return true
 }
 
-// load_level :: proc(index: i32) {
-// 	path := fmt.tprintf("resources/levels/level_{0}.lvl", index)
-// 	if index < 10 {
-// 		path = fmt.tprintf("resources/levels/level_0{0}.lvl", index)
-// 	}
-// 	data, read_err := os.read_entire_file(path, context.allocator)
+load_level :: proc(index: i32) {
+	path := fmt.tprintf("resources/levels/level_{0}.lvl", index)
+	if index < 10 {
+		path = fmt.tprintf("resources/levels/level_0{0}.lvl", index)
+	}
+	data, read_err := os.read_entire_file(path, context.allocator)
 
-// 	fmt.assertf(read_err == os.ERROR_NONE, "Failed to load level {0}", path)
+	fmt.assertf(read_err == os.ERROR_NONE, "Failed to load level {0}", path)
 
-// 	s := cast(string)data
-// 	res, split_err := strings.split_lines(s)
-// 	map_size_y: i32 = cast(i32)len(res) - 1
-// 	map_size_x: i32 = cast(i32)len(res[0])
-// 	game.tilemap = tilemap_new(map_size_x, map_size_y)
+	s := cast(string)data
+	res, split_err := strings.split_lines(s)
+	map_size_y: i32 = cast(i32)len(res) - 1
+	map_size_x: i32 = cast(i32)len(res[0])
+	game.tilemap = tilemap_new(map_size_x, map_size_y)
 
-// 	fmt.println(map_size_x, map_size_y)
-// 	for y in 0 ..< map_size_y {
-// 		for x in 0 ..< map_size_x {
-// 			x := i32(x)
-// 			y := i32(y)
+	fmt.println(map_size_x, map_size_y)
+	for y in 0 ..< map_size_y {
+		for x in 0 ..< map_size_x {
+			x := i32(x)
+			y := i32(y)
 
-// 			t, t_ok := tilemap_index_xy(game.tilemap, x, y)
-// 			assert(t_ok)
+			t, t_ok := tilemap_index_xy(game.tilemap, x, y)
+			assert(t_ok)
 
-// 			r := cast(rune)res[y][x]
-// 			switch r {
-// 			case 'x':
-// 				{continue}
-// 			case 'w':
-// 				{
-// 					t.id = .Wall
-// 				}
-// 			case '.':
-// 				{
-// 					t.id = .Floor
-// 				}
-// 			case 'p':
-// 				{
-// 					dest := rl.Vector2{auto_cast x, auto_cast y}
-// 					game.player = entity_spawn(Prefab_Player, x, y)
-// 					entity_move(game.player, dest, dest)
-// 					t.id = .Floor
-// 				}
-// 			case 'r':
-// 				{
-// 					entity_spawn(Prefab_Rock, x, y)
-// 					t.id = .Floor
-// 				}
-// 			case 'i':
-// 				{
-// 					entity_spawn(Prefab_Ice, x, y)
-// 					t.id = .Floor
-// 				}
-// 			case 'f':
-// 				{
-// 					entity_spawn(Prefab_Fire, x, y)
-// 					t.id = .Floor
-// 				}
-// 			case 'g':
-// 				{
-// 					entity_spawn(Prefab_Hole, x, y)
-// 					t.id = .Floor
-// 					game.tilemap.goal_tile = t^
-// 				}
-// 			}
-// 		}
-// 	}
-// }
+			r := cast(rune)res[y][x]
+			switch r {
+			case 'x':
+				{continue}
+			case 'w':
+				{
+					t.id = .Wall
+				}
+			case '.':
+				{
+					t.id = .Floor
+				}
+			// case 'p':
+			// 	{
+			// 		dest := Vec2{auto_cast x, auto_cast y}
+			// 		game.player = entity_spawn(Prefab_Player, x, y)
+			// 		entity_move(game.player, dest, dest)
+			// 		t.id = .Floor
+			// 	}
+			// case 'r':
+			// 	{
+			// 		entity_spawn(Prefab_Rock, x, y)
+			// 		t.id = .Floor
+			// 	}
+			// case 'i':
+			// 	{
+			// 		entity_spawn(Prefab_Ice, x, y)
+			// 		t.id = .Floor
+			// 	}
+			// case 'f':
+			// 	{
+			// 		entity_spawn(Prefab_Fire, x, y)
+			// 		t.id = .Floor
+			// 	}
+			// case 'g':
+			// 	{
+			// 		entity_spawn(Prefab_Hole, x, y)
+			// 		t.id = .Floor
+			// 		game.tilemap.goal_tile = t^
+			// 	}
+			}
+		}
+	}
+}
 
 cursor_callback :: proc "cdecl" (window: glfw.WindowHandle, xpos, ypos: f64) {
 	context = runtime.default_context()

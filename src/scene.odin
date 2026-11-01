@@ -251,6 +251,7 @@ scene_render :: proc(sc: ^Scene) {
 
 load_model :: proc(path: string, shader_id: Shader_Program) -> Model {
 	data, error := gltf2.load_from_file(path)
+	fmt.println(error)
 	assert(error == nil)
 	defer gltf2.unload(data)
 

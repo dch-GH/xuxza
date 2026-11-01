@@ -1,5 +1,7 @@
 package main
 
+import ecs "odecs/src"
+
 Actor :: struct {
 	position:             Vec2,
 	visual_position:      Vec2,
@@ -24,7 +26,17 @@ Do_Not_Include_In_Undo_History :: distinct struct{}
 Does_Not_Occupy_Tile :: distinct struct{}
 Disabled :: distinct struct{}
 
-spawn_player :: proc(position: Vec2) {
+spawn_player :: proc(position: Vec2) -> ecs.EntityID {
+	entity_id := entity_spawn(auto_cast position.x, auto_cast position.y)
+	ecs.add_component(game.world, entity_id, Actor{position = position})
+	ecs.add_component(game.world, entity_id, Player{})
+	ecs.add_component(
+		game.world,
+		entity_id,
+		Render{model = load_model("resources/models/person.glb", game.default_shader)},
+	)
+
+	return entity_id
 }
 
 // Prefab_Player :: Entity {
