@@ -6,6 +6,7 @@ import "core:fmt"
 import math "core:math"
 import "core:math/linalg"
 import "core:mem"
+import ecs "odecs/src"
 import rl "vendor:raylib"
 import sdl "vendor:sdl3"
 
@@ -66,7 +67,7 @@ tilemap_delete :: proc(tilemap: ^Tile_Map, allocator := context.allocator) {
 tilemap_draw :: proc(tilemap: ^Tile_Map) {
 	chunk_rect := rl.Rectangle{}
 	tile_rect := rl.Rectangle{}
-	tile_pos := rl.Vector2{}
+	tile_pos := rl.Vector3{}
 
 	for tile in tilemap.global_tiles {
 		if tile == {} || tile.id == .None {
@@ -80,6 +81,7 @@ tilemap_draw :: proc(tilemap: ^Tile_Map) {
 
 		tile_pos.x = f32(tile.x * TILE_SIZE)
 		tile_pos.y = f32(tile.y * TILE_SIZE)
+		tile_pos.z = -20
 
 		tile_color := tile_def_current.tint
 
@@ -92,20 +94,23 @@ tilemap_draw :: proc(tilemap: ^Tile_Map) {
 			tile_color = rl.ColorBrightness(tile_color, amount)
 		}
 
-		// if tile.occupier != {} {
-		// 	tile_color = rl.RED
-		// }
+		if tile.occupier != {} {
+			tile_color = rl.RED
+		}
 
 		src_rect := tile_def_current.src_rect
 		dest_rect := rl.Rectangle{tile_pos.x, tile_pos.y, auto_cast TILE_SIZE, auto_cast TILE_SIZE}
-		rl.DrawTexturePro(
-			game.resources.sprites["tiles"],
-			src_rect,
-			dest_rect,
-			{0, 0},
-			0,
-			tile_color,
-		)
+		// rl.DrawTexturePro(
+		// 	game.resources.sprites["tiles"],
+		// 	src_rect,
+		// 	dest_rect,
+		// 	{0, 0},
+		// 	0,
+		// 	tile_color,
+		// )
+
+		tile_size := rl.Vector3(1 * TILE_SIZE)
+		rl.DrawCubeV(tile_pos, tile_size, tile_color)
 
 	}
 }
@@ -130,7 +135,7 @@ tilemap_vacate_vec2 :: proc(tm: ^Tile_Map, pos: [2]f32) {
 
 tilemap_can_entity_move_to :: proc(
 	tm: ^Tile_Map,
-	entity_id: Entity_Handle,
+	entity_id: ecs.EntityID,
 	current_pos, destination: [2]f32,
 ) -> bool {
 	dest_tile, dest_tile_ok := tilemap_index_vec2(tm, destination)
@@ -144,10 +149,11 @@ tilemap_can_entity_move_to :: proc(
 
 	if dest_tile_ok {
 		if dest_tile.occupier != {} {
-			occupier := hm.get(&game.entities, dest_tile.occupier)
-			if occupier.blocks_tile && !occupier.can_be_pushed {
+			occupier := ecs.get_component(&game.world, dest_tile.occupier, Actor)
+			can_be_pushed := ecs.has_component(&game.world, dest_tile.occupier, Pushable)
+			if occupier.blocks_tile && !can_be_pushed {
 				return false
-			} else if occupier.can_be_pushed {
+			} else if can_be_pushed {
 				move_direction := linalg.normalize(destination - current_pos)
 				push_destination := occupier.position + move_direction
 				push_tile, _, push_dest_ok := tilemap_get_tile_world(tm, push_destination)
@@ -166,7 +172,7 @@ tilemap_can_entity_move_to :: proc(
 
 tilemap_on_entity_moved :: proc(
 	tm: ^Tile_Map,
-	entity_id: Entity_Handle,
+	entity_id: ecs.EntityID,
 	prev_pos: [2]f32,
 	destination: [2]f32,
 ) {
@@ -428,7 +434,7 @@ tilemap_dda_raycast :: proc(
 	return DDA_Raycast{hit = has_collided, hit_position = hit_position, tile = tile_result}
 }
 
-TILE_SIZE: i32 : 72
+TILE_SIZE :: 16
 TILE_CENTER_OFFSET: f32 : f32(TILE_SIZE / 2)
 
 Tile_ID :: enum u16 {
@@ -441,7 +447,7 @@ Tile :: struct {
 	id:             Tile_ID,
 	x, y:           i32,
 	override_flags: bit_set[Tile_Flag],
-	occupier:       Entity_Handle,
+	occupier:       ecs.EntityID,
 }
 
 Tile_Flag :: enum u8 {
@@ -510,4 +516,3 @@ tile_list_get_def :: proc(tm: ^Tile_Map, id: Tile_ID) -> (def: Tile_Def, ok: boo
 // 	chunk_rect.height = f32(CHUNK_SIZE * TILE_SIZE)
 // 	return chunk_rect
 // }
-
