@@ -108,7 +108,7 @@ main :: proc() {
 		return
 	}
 
-	glfw.SetWindowPos(game.render.window, 1920 / 2, 500 / 2)
+	glfw.SetWindowPos(game.render.window, 1920 / 4, 64)
 	glfw.SetInputMode(game.render.window, glfw.CURSOR, glfw.CURSOR_DISABLED)
 	glfw.SetCursorPosCallback(game.render.window, cursor_callback)
 
@@ -132,7 +132,7 @@ main :: proc() {
 
 	queue.init(&game.undo_history, UNDO_HISTORY_LENGTH)
 
-	game.player = spawn_player({0, 0})
+	game.player = spawn_player({2, 2})
 	// Load first level
 	game.level_index = 0
 	load_level(game.level_index)
@@ -169,7 +169,6 @@ main :: proc() {
 			}
 		}
 
-
 		w, h := glfw.GetFramebufferSize(game.render.window)
 		game.render.width = i32(w)
 		game.render.height = i32(h)
@@ -183,6 +182,10 @@ main :: proc() {
 
 		fwd := Vec3{0, 0, 1}
 		camera_position: Vec3 = {0, 32, -16}
+		{
+			xxx := ecs.get_component(game.world, game.player, Actor)
+			camera_position = {xxx.visual_position.x, 32, xxx.visual_position.y - 16}
+		}
 		view := linalg.matrix4_look_at(
 			camera_position,
 			camera_position +
@@ -190,7 +193,7 @@ main :: proc() {
 			DIR_UP,
 		)
 		projection := linalg.matrix4_perspective_f32(
-			linalg.to_radians(f32(60)),
+			linalg.to_radians(f32(90)),
 			aspect_ratio,
 			0.1,
 			10_000,
@@ -241,10 +244,7 @@ main :: proc() {
 		}
 
 		{
-			// rl.DrawCube(0, 16, 16, 16, rl.YELLOW)
-			// rl.DrawCubeWires({0, 0, 16}, 8, 8, 8, rl.YELLOW)
 			tilemap_draw(game.tilemap)
-
 			for arch in ecs.query(game.world, {Actor}) {
 				actors := ecs.get_table(game.world, arch, Actor)
 				for idx in 0 ..< len(actors) {
@@ -275,12 +275,6 @@ main :: proc() {
 						render_pos: Vec3 = {entity.visual_position.x, entity.visual_position.y, 1}
 						model_render(render.model, render_pos)
 					}
-
-					// rl.DrawTextureV(
-					// 	game.resources.sprites[entity.sprite_name],
-					// 	vec2_scale(entity.visual_position, TILE_SIZE),
-					// 	rl.WHITE,
-					// )
 				}
 			}
 		}
