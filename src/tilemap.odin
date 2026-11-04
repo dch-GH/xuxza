@@ -70,7 +70,7 @@ tilemap_draw :: proc(tilemap: ^Tile_Map) {
 	tile_pos := Vec3{}
 
 	for tile in tilemap.global_tiles {
-		if tile == {} || tile.id == .None {
+		if tile == {} || tile.id == .Wall || tile.id == .None {
 			continue
 		}
 
@@ -80,8 +80,11 @@ tilemap_draw :: proc(tilemap: ^Tile_Map) {
 		}
 
 		tile_pos.x = f32(tile.x * TILE_SIZE)
-		tile_pos.y = f32(tile.y * TILE_SIZE)
-		tile_pos.z = -20
+		tile_pos.y = 0
+		if tile.id == .Floor {
+			// tile_pos.y = -TILE_SIZE
+		}
+		tile_pos.z = f32(tile.y * TILE_SIZE)
 
 		tile_color := tile_def_current.tint
 
@@ -98,18 +101,8 @@ tilemap_draw :: proc(tilemap: ^Tile_Map) {
 			tile_color = rl.RED
 		}
 
-		src_rect := tile_def_current.src_rect
-		dest_rect := rl.Rectangle{tile_pos.x, tile_pos.y, auto_cast TILE_SIZE, auto_cast TILE_SIZE}
-		// rl.DrawTexturePro(
-		// 	game.resources.sprites["tiles"],
-		// 	src_rect,
-		// 	dest_rect,
-		// 	{0, 0},
-		// 	0,
-		// 	tile_color,
-		// )
-
 		tile_size := Vec3(1 * TILE_SIZE)
+		model_render(game.cube_model, tile_pos, 0)
 		// rl.DrawCubeV(tile_pos, tile_size, tile_color)
 
 	}
@@ -338,97 +331,7 @@ tilemap_get_neighbors :: proc(
 	return neighbors
 }
 
-tilemap_dda_raycast :: proc(
-	tm: ^Tile_Map,
-	from, to: Vec2,
-	max_distance: f32 = 1000,
-	allocator := context.allocator,
-) -> DDA_Raycast {
-	start := from
-	end := to
-
-	from := from
-	from.x /= tile_size_f32()
-	from.y /= tile_size_f32()
-
-	to := to
-	to.x /= tile_size_f32()
-	to.y /= tile_size_f32()
-
-	dir := linalg.normalize(to - from)
-
-	UNIT :: f32(1)
-	ray_step_size: Vec2
-	ray_step_size.x = math.sqrt(UNIT + (dir.y / dir.x) * (dir.y / dir.x))
-	ray_step_size.y = math.sqrt(UNIT + (dir.x / dir.y) * (dir.x / dir.y))
-
-	from_array_space, _ := tilemap_world_to_tile(tm, start)
-	to_array_space, _ := tilemap_world_to_tile(tm, end)
-
-	// draw_circle(from_array_space * tile_size_f32(), 8, rl.BLUE)
-	// draw_circle(to_array_space * tile_size_f32(), 8, rl.ORANGE)
-
-	map_check := from_array_space
-
-	side_dist := Vec2{}
-	step := Vec2{}
-	if dir.x < 0 {
-		step.x = -UNIT
-		side_dist.x = (from.x - f32(map_check.x)) * ray_step_size.x
-	} else {
-		step.x = UNIT
-		side_dist.x = (f32(map_check.x + UNIT) - from.x) * ray_step_size.x
-	}
-
-	if dir.y < 0 {
-		step.y = -UNIT
-		side_dist.y = (from.y - f32(map_check.y)) * ray_step_size.y
-	} else {
-		step.y = UNIT
-		side_dist.y = (f32(map_check.y + UNIT) - from.y) * ray_step_size.y
-	}
-
-	has_collided := false
-	distance: f32 = 0
-	iterations: i32 = 0
-	tile_result: ^Tile
-
-	for !has_collided {
-		if distance >= max_distance || iterations >= 200 {
-			break
-		}
-
-		if side_dist.x < side_dist.y {
-			distance = side_dist.x
-			side_dist.x += ray_step_size.x
-			map_check.x += step.x
-		} else {
-			distance = side_dist.y
-			side_dist.y += ray_step_size.y
-			map_check.y += step.y
-		}
-
-		tile, tile_ok := tilemap_index(tm, map_check)
-		if tile_ok {
-			def := tm.tile_list[tile.id]
-			// draw_circle(
-			// 	map_check * tile_size_f32(),
-			// 	3,
-			// 	rl.YELLOW if Tile_Flag.Collide in def.flags else rl.WHITE,
-			// )
-			if Tile_Flag.Collide in def.flags {
-				has_collided = true
-			}
-		}
-
-		iterations += 1
-	}
-
-	hit_position := (from + dir * distance) * tile_size_f32()
-	return DDA_Raycast{hit = has_collided, hit_position = hit_position, tile = tile_result}
-}
-
-TILE_SIZE :: 16
+TILE_SIZE :: 4
 TILE_CENTER_OFFSET: f32 : f32(TILE_SIZE / 2)
 
 Tile_ID :: enum u16 {

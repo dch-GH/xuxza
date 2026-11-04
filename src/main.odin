@@ -1,6 +1,7 @@
 package main
 
 import "base:runtime"
+import "core:c"
 import "core:container/queue"
 import "core:debug/trace"
 import "core:fmt"
@@ -16,6 +17,7 @@ import ecs "odecs/src"
 import gl "vendor:OpenGL"
 import b3 "vendor:box3d"
 import "vendor:glfw"
+import "vendor:stb/image"
 
 Vec2 :: [2]f32
 Vec3 :: [3]f32
@@ -62,6 +64,7 @@ Rendering_Info :: struct {
 	width:           i32,
 	height:          i32,
 	view_projection: linalg.Matrix4f32,
+	camera_position: Vec3,
 }
 
 Game_Context :: struct {
@@ -83,6 +86,10 @@ Game_Context :: struct {
 	is_level_transition:           bool,
 	time_level_transition_started: f32,
 	mouse_lock:                    bool,
+	grid_texture:                  u32,
+	big_grid_texture:              u32,
+	cube_model:                    Model,
+	stack:                         queue.Queue(ecs.EntityID),
 }
 
 game: ^Game_Context
@@ -91,8 +98,8 @@ main :: proc() {
 	glfw_ok := glfw.Init()
 	assert(glfw_ok != false)
 
-	start_width: i32 = 1200
-	start_height: i32 = 900
+	start_width: i32 = 1920 / 2
+	start_height: i32 = 1080 / 2
 
 	game = new(Game_Context)
 	game.world = ecs.create_world()
@@ -123,6 +130,9 @@ main :: proc() {
 	gl.Enable(gl.CULL_FACE)
 	gl.CullFace(gl.BACK)
 
+	game.grid_texture = load_texture("resources/uv.png")
+	game.big_grid_texture = load_texture("resources/grid.png")
+
 	default_shader_id, default_shader_ok := gl.load_shaders(
 		"resources/shaders/default.vert.glsl",
 		"resources/shaders/default.frag.glsl",
@@ -130,12 +140,15 @@ main :: proc() {
 	assert(default_shader_ok)
 	game.default_shader = default_shader_id
 
-	queue.init(&game.undo_history, UNDO_HISTORY_LENGTH)
+	game.cube_model = load_model("resources/models/cube.glb", game.default_shader)
 
-	game.player = spawn_player({2, 2})
+	queue.init(&game.undo_history, UNDO_HISTORY_LENGTH)
+	queue.init(&game.stack, 16)
+
 	// Load first level
 	game.level_index = 0
 	load_level(game.level_index)
+	game.player = spawn_player({1, 1})
 
 	num_frames: i32 = 0
 
@@ -152,12 +165,12 @@ main :: proc() {
 		glfw.PollEvents()
 		tick_input()
 
+		game.time = time_now_f32
 		game.delta_time = f32(frame_time)
 
 		if input_pressed(.KEY_ESCAPE) {
 			break
 		}
-
 
 		if input_released(.KEY_TAB) {
 			game.mouse_lock = !game.mouse_lock
@@ -175,23 +188,21 @@ main :: proc() {
 
 		gl.Viewport(0, 0, game.render.width, game.render.height)
 		gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-		gl.ClearColor(0.1, 0, 0.2, 1)
+		// gl.ClearColor(0.1, 0, 0.2, 1)
+		gl.ClearColor(0.0, 0, 0.05, 1)
 
 		// TODO: Fix stretching.
 		aspect_ratio := f32(game.render.width / game.render.height)
 
 		fwd := Vec3{0, 0, 1}
-		camera_position: Vec3 = {0, 32, -16}
-		{
-			xxx := ecs.get_component(game.world, game.player, Actor)
-			camera_position = {xxx.visual_position.x, 32, xxx.visual_position.y - 16}
-		}
+		camera_position: Vec3 = {-16, 32, -20}
 		view := linalg.matrix4_look_at(
 			camera_position,
 			camera_position +
 			linalg.mul(linalg.quaternion_angle_axis_f32(linalg.RAD_PER_DEG * 45, DIR_RIGHT), fwd),
 			DIR_UP,
 		)
+		view *= linalg.matrix4_rotate_f32(linalg.RAD_PER_DEG * 180, DIR_UP)
 		projection := linalg.matrix4_perspective_f32(
 			linalg.to_radians(f32(90)),
 			aspect_ratio,
@@ -199,6 +210,7 @@ main :: proc() {
 			10_000,
 		)
 
+		game.render.camera_position = camera_position
 		game.render.view_projection = projection * view
 
 		UNDO_WAIT_UNTIL_REPEAT :: 0.65
@@ -227,6 +239,14 @@ main :: proc() {
 				}
 			}
 
+			if input_pressed(.KEY_SPACE) {
+				ply := ecs.get_component(game.world, game.player, Actor)
+				spawn_rock(ply.position + {1, 0})
+				if popped, pop_ok := queue.pop_back_safe(&game.stack); pop_ok {
+					fmt.println(popped)
+				}
+			}
+
 			if ecs.entity_alive(game.world, game.player) {
 				player_move(game.player)
 			}
@@ -244,24 +264,29 @@ main :: proc() {
 		}
 
 		{
+			gl.BindTexture(gl.TEXTURE_2D, game.big_grid_texture)
 			tilemap_draw(game.tilemap)
+			gl.BindTexture(gl.TEXTURE_2D, 0)
+
 			for arch in ecs.query(game.world, {Actor}) {
 				actors := ecs.get_table(game.world, arch, Actor)
 				for idx in 0 ..< len(actors) {
-					entity := actors[idx]
-					easing := &entity.easing
-					if easing^ != {} {
-						easing.time += game.delta_time / easing.duration
-						e := ease.ease(easing.kind, easing.time)
+					if actors[idx].easing != {} {
+						actors[idx].easing.time += game.delta_time / actors[idx].easing.duration
+						e := ease.ease(actors[idx].easing.kind, actors[idx].easing.time)
 
-						entity.visual_position = math.lerp(easing.from, easing.to, e)
-						if easing.time >= 1.0 {
-							entity.visual_position = easing.to
-							entity.easing = {}
+						actors[idx].visual_position = math.lerp(
+							actors[idx].easing.from,
+							actors[idx].easing.to,
+							e,
+						)
+						if actors[idx].easing.time >= 1.0 {
+							actors[idx].visual_position = actors[idx].easing.to
+							actors[idx].easing = {}
 
-							if entity.disable_after_easing {
+							if actors[idx].disable_after_easing {
 								ecs.add_component(game.world, arch.entities[idx], Disabled{})
-								entity.disable_after_easing = false
+								actors[idx].disable_after_easing = false
 							}
 						}
 					}
@@ -272,8 +297,15 @@ main :: proc() {
 
 					render := ecs.get_component(game.world, arch.entities[idx], Render)
 					if render != nil {
-						render_pos: Vec3 = {entity.visual_position.x, entity.visual_position.y, 1}
-						model_render(render.model, render_pos)
+						render_pos: Vec3 =
+							{actors[idx].visual_position.x, 0, actors[idx].visual_position.y} *
+							TILE_SIZE
+						if ecs.has_component(game.world, arch.entities[idx], Player) {
+							gl.BindTexture(gl.TEXTURE_2D, 0)
+						} else {
+							gl.BindTexture(gl.TEXTURE_2D, game.grid_texture)
+						}
+						model_render(render.model, render_pos, actors[idx].yaw_angle_degrees)
 					}
 				}
 			}
@@ -305,118 +337,19 @@ main :: proc() {
 	glfw.Terminate()
 }
 
-player_move :: proc(player_id: ecs.EntityID) {
-	player_actor := ecs.get_component(game.world, player_id, Actor)
-	if player_actor == nil {
-		panic("player is invalid lole")
-	}
-
-	player := ecs.get_component(game.world, player_id, Player)
-
-	if player_actor.easing != {} && player_actor.easing.time < 0.15 {
-		return
-	}
-	dt := game.delta_time
-
-	AUTO_MOVE_RATE :: 0.05
-	move_dir := Vec2(0)
-
-	multi_bind_pressed :: proc(keys: ..Input_Key) -> bool {
-		any_down := false
-		for k in keys {
-			any_down |= input_pressed(k)
-		}
-
-		return any_down
-	}
-
-	multi_bind_down :: proc(keys: ..Input_Key) -> bool {
-		any_down := false
-		for k in keys {
-			any_down |= input_held(k)
-		}
-
-		return any_down
-	}
-
-	multi_bind_released :: proc(keys: ..Input_Key) -> bool {
-		any_down := false
-		for k in keys {
-			any_down |= input_released(k)
-		}
-
-		return any_down
-	}
-
-	if multi_bind_down(.KEY_W, .KEY_UP) ||
-	   multi_bind_down(.KEY_S, .KEY_DOWN) ||
-	   multi_bind_down(.KEY_A, .KEY_LEFT) ||
-	   multi_bind_down(.KEY_D, .KEY_RIGHT) {
-		player.time_spent_holding_any_move += dt
-	} else {
-		player.time_spent_holding_any_move = 0
-	}
-
-	if multi_bind_released(.KEY_W, .KEY_UP) ||
-	   multi_bind_released(.KEY_S, .KEY_DOWN) ||
-	   multi_bind_released(.KEY_A, .KEY_LEFT) ||
-	   multi_bind_released(.KEY_D, .KEY_RIGHT) {
-		player.time_spent_holding_any_move = 0
-	}
-
-	can_auto_move :=
-		game.time - player.last_move_time >= AUTO_MOVE_RATE &&
-		player.time_spent_holding_any_move >= 0.250
-
-	if multi_bind_pressed(.KEY_W, .KEY_UP) || (multi_bind_down(.KEY_W, .KEY_UP) && can_auto_move) {
-		move_dir.y = -1
-	} else if multi_bind_pressed(.KEY_S, .KEY_DOWN) ||
-	   (multi_bind_down(.KEY_S, .KEY_DOWN) && can_auto_move) {
-		move_dir.y = 1
-	} else if multi_bind_pressed(.KEY_A, .KEY_LEFT) ||
-	   (multi_bind_down(.KEY_A, .KEY_LEFT) && can_auto_move) {
-		move_dir.x = -1
-	} else if multi_bind_pressed(.KEY_D, .KEY_RIGHT) ||
-	   (multi_bind_down(.KEY_D, .KEY_RIGHT) && can_auto_move) {
-		move_dir.x = 1
-	}
-
-	wants_to_move := linalg.length(move_dir) > 0
-	if wants_to_move {
-		move_dir = linalg.normalize(move_dir)
-		destination := player_actor.position + move_dir
-
-		prev_pos := player_actor.position
-
-		push_direction := linalg.normalize(destination - player_actor.position)
-		if !try_push_at(player_id, player_actor.position, destination, push_direction) {
-			return
-		}
-
-		if tilemap_can_entity_move_to(game.tilemap, player_id, prev_pos, destination) {
-			player.last_move_time = game.time
-			entity_move(player_id, player_actor.position, destination)
-		}
-	}
-}
-
-// Place an entity into the world with grid coordinates (not worldspace).
-// E.g. : right 2, down 4
-// 0,0 is top left corner and inside the grid
-entity_spawn :: proc(x, y: i32, try_occupy_tile := true) -> ecs.EntityID {
-	destination := Vec2{f32(x), f32(y)}
-	entity_id := ecs.add_entity(game.world, Actor{position = destination})
-
-	if try_occupy_tile && game.tilemap != nil {
+entity_occupy_tile :: proc(destination: Vec2, entity_id: ecs.EntityID) -> bool {
+	if game.tilemap != nil {
 		dest_tile, dest_tile_ok := tilemap_index_vec2(game.tilemap, destination)
 		if dest_tile_ok {
 			if dest_tile.occupier == {} {
 				dest_tile.occupier = entity_id
 			}
 		}
+
+		return true
 	}
 
-	return entity_id
+	return false
 }
 
 entity_delete :: proc(entity_id: ecs.EntityID) {
@@ -453,7 +386,7 @@ entity_move :: proc(
 		entity.easing = Easing {
 			from     = from,
 			to       = to,
-			kind     = ease.Ease.Bounce_Out,
+			kind     = ease.Ease.Quintic_Out,
 			duration = 0.250,
 		}
 	}
@@ -500,7 +433,6 @@ entity_move :: proc(
 	if !is_undo && !ecs.has_component(game.world, entity_id, Do_Not_Include_In_Undo_History) {
 		// Add this entity move to the list of things that moved this frame.
 		append(&game.entity_state_buffer, Entity_Move_Info{.Move, entity_id, from, to})
-
 	}
 }
 
@@ -594,7 +526,7 @@ load_level :: proc(index: i32) {
 	map_size_x: i32 = cast(i32)len(res[0])
 	game.tilemap = tilemap_new(map_size_x, map_size_y)
 
-	fmt.println(map_size_x, map_size_y)
+	fmt.println("Map size:", map_size_x, "by", map_size_y)
 	for y in 0 ..< map_size_y {
 		for x in 0 ..< map_size_x {
 			x := i32(x)
@@ -702,4 +634,22 @@ input_held :: proc(key: Input_Key) -> bool {
 
 input_released :: proc(key: Input_Key) -> bool {
 	return game.input.keys[key].released
+}
+
+load_texture :: proc(path: string) -> u32 {
+	x: c.int = ---
+	y: c.int = ---
+	num_channels: c.int = ---
+	image.set_flip_vertically_on_load(1)
+	cstr_path := strings.clone_to_cstring(path, context.temp_allocator)
+	img_data := image.load(cstr_path, &x, &y, &num_channels, 3)
+
+	texture: u32 = ---
+	gl.GenTextures(1, &texture)
+	gl.BindTexture(gl.TEXTURE_2D, texture)
+	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGB, x, y, 0, gl.RGB, gl.UNSIGNED_BYTE, img_data)
+	gl.GenerateMipmap(gl.TEXTURE_2D)
+	gl.BindTexture(gl.TEXTURE_2D, 0)
+
+	return texture
 }

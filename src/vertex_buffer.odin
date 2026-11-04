@@ -10,6 +10,7 @@ import gl "vendor:OpenGL"
 
 Vertex :: struct #packed {
 	position: [3]f32,
+	normal:   [3]f32,
 	color:    [3]f32,
 	uv:       [2]f32,
 }
@@ -58,10 +59,15 @@ vb_init :: proc(vertices: []Vertex, indices: Maybe([]u32)) -> Vertex_Buffer {
 
 	gl.VertexAttribPointer(0, 3, gl.FLOAT, false, size_of(Vertex), 0)
 	gl.EnableVertexAttribArray(0)
+
 	gl.VertexAttribPointer(1, 3, gl.FLOAT, false, size_of(Vertex), size_of(f32) * 3)
 	gl.EnableVertexAttribArray(1)
-	gl.VertexAttribPointer(2, 2, gl.FLOAT, false, size_of(Vertex), size_of(f32) * 6)
+
+	gl.VertexAttribPointer(2, 3, gl.FLOAT, false, size_of(Vertex), size_of(f32) * 6)
 	gl.EnableVertexAttribArray(2)
+
+	gl.VertexAttribPointer(3, 2, gl.FLOAT, false, size_of(Vertex), size_of(f32) * 9)
+	gl.EnableVertexAttribArray(3)
 
 	if vb.has_indices {
 		gl.GenBuffers(1, &ebo)
@@ -152,10 +158,15 @@ vb_push_data :: proc(vb: ^Vertex_Buffer, vertices: []Vertex, indices: Maybe([]u3
 
 	gl.VertexAttribPointer(0, 3, gl.FLOAT, false, size_of(Vertex), 0)
 	gl.EnableVertexAttribArray(0)
+
 	gl.VertexAttribPointer(1, 3, gl.FLOAT, false, size_of(Vertex), size_of(f32) * 3)
 	gl.EnableVertexAttribArray(1)
-	gl.VertexAttribPointer(2, 2, gl.FLOAT, false, size_of(Vertex), size_of(f32) * 6)
+
+	gl.VertexAttribPointer(2, 3, gl.FLOAT, false, size_of(Vertex), size_of(f32) * 6)
 	gl.EnableVertexAttribArray(2)
+
+	gl.VertexAttribPointer(3, 2, gl.FLOAT, false, size_of(Vertex), size_of(f32) * 9)
+	gl.EnableVertexAttribArray(3)
 
 	if vb.has_indices {
 		gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, vb.ebo)
@@ -273,103 +284,4 @@ vb_draw_scene_meshes :: proc(
 	gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, 0)
 	gl.BindBuffer(gl.ARRAY_BUFFER, 0)
 	gl.BindVertexArray(0)
-}
-
-mesh_cube :: proc(pos: Maybe(Vec3) = nil) -> (vertices: [6 * 4]Vertex, indices: [6 * 6]u32) {
-	vertices = [6 * 4]Vertex {
-		// Front face
-		Vertex{{-0.5, 0.5, 0.5}, {1.0, 1.0, 0.0}, {0.0, 1.0}}, // top left      // 0
-		Vertex{{-0.5, -0.5, 0.5}, {0.0, 0.0, 1.0}, {0.0, 0.0}}, // bottom left  // 1
-		Vertex{{0.5, -0.5, 0.5}, {0.0, 1.0, 0.0}, {1.0, 0.0}}, // bottom right  // 2
-		Vertex{{0.5, 0.5, 0.5}, {1.0, 0.0, 0.0}, {1.0, 1.0}}, // top right      // 3
-
-		// Right face
-		Vertex{{0.5, 0.5, 0.5}, {1.0, 1.0, 0.0}, {0.0, 1.0}}, // top left       // 4
-		Vertex{{0.5, -0.5, 0.5}, {0.0, 0.0, 1.0}, {0.0, 0.0}}, // bottom left   // 5
-		Vertex{{0.5, -0.5, -0.5}, {0.0, 1.0, 0.0}, {1.0, 0.0}}, // bottom right // 6
-		Vertex{{0.5, 0.5, -0.5}, {1.0, 0.0, 0.0}, {1.0, 1.0}}, // top right     // 7
-
-		// Back face
-		Vertex{{-0.5, 0.5, -0.5}, {1.0, 1.0, 0.0}, {1.0, 1.0}}, // top left    // 8
-		Vertex{{-0.5, -0.5, -0.5}, {0.0, 0.0, 1.0}, {1.0, 0.0}}, // bottom left // 9
-		Vertex{{0.5, -0.5, -0.5}, {0.0, 1.0, 0.0}, {0.0, 0.0}}, // bottom right// 10
-		Vertex{{0.5, 0.5, -0.5}, {1.0, 0.0, 0.0}, {0.0, 1.0}}, // top right   // 11
-
-		// Left face
-		Vertex{{-0.5, 0.5, 0.5}, {1.0, 1.0, 0.0}, {1.0, 1.0}}, // top left     // 12
-		Vertex{{-0.5, -0.5, 0.5}, {0.0, 0.0, 1.0}, {1.0, 0.0}}, // bottom left  // 13
-		Vertex{{-0.5, -0.5, -0.5}, {0.0, 1.0, 0.0}, {0.0, 0.0}}, // bottom right // 14
-		Vertex{{-0.5, 0.5, -0.5}, {1.0, 0.0, 0.0}, {0.0, 1.0}}, // top right    // 15
-
-		// Top face
-		Vertex{{-0.5, 0.5, -0.5}, {1.0, 1.0, 0.0}, {0.0, 1.0}}, // top left     // 16
-		Vertex{{-0.5, 0.5, 0.5}, {0.0, 0.0, 1.0}, {0.0, 0.0}}, // bottom left   // 17
-		Vertex{{0.5, 0.5, 0.5}, {0.0, 1.0, 0.0}, {1.0, 0.0}}, // bottom right   // 18
-		Vertex{{0.5, 0.5, -0.5}, {1.0, 0.0, 0.0}, {1.0, 1.0}}, // top right     // 19
-
-		// Bottom face
-		Vertex{{0.5, -0.5, -0.5}, {1.0, 1.0, 0.0}, {0.0, 1.0}}, // top left     // 20
-		Vertex{{0.5, -0.5, 0.5}, {0.0, 0.0, 1.0}, {0.0, 0.0}}, // bottom left   // 21
-		Vertex{{-0.5, -0.5, 0.5}, {0.0, 1.0, 0.0}, {1.0, 0.0}}, // bottom right   // 22
-		Vertex{{-0.5, -0.5, -0.5}, {1.0, 0.0, 0.0}, {1.0, 1.0}}, // top right     // 23
-	}
-
-	if pos != nil {
-		for &v in vertices {
-			v.position += pos.(Vec3)
-		}
-	}
-
-	indices = [6 * 6]u32 {
-		0,
-		1,
-		3,
-		1,
-		2,
-		3,
-		4,
-		5,
-		7,
-		5,
-		6,
-		7,
-		11,
-		10,
-		9,
-		11,
-		9,
-		8,
-		15,
-		14,
-		13,
-		15,
-		13,
-		12,
-		16,
-		17,
-		19,
-		17,
-		18,
-		19,
-		20,
-		21,
-		23,
-		21,
-		22,
-		23,
-	}
-
-	return vertices, indices
-}
-
-mesh_quad :: proc() -> (vertices: [4]Vertex, indices: [6]u32) {
-	vertices = [4]Vertex {
-		Vertex{{-0.5, 0.5, 0.0}, {1.0, 1.0, 0.0}, {0.0, 1.0}}, // top left
-		Vertex{{-0.5, -0.5, 0.0}, {0.0, 0.0, 1.0}, {0.0, 0.0}}, // bottom left
-		Vertex{{0.5, -0.5, 0.0}, {0.0, 1.0, 0.0}, {1.0, 0.0}}, // bottom right
-		Vertex{{0.5, 0.5, 0.0}, {1.0, 0.0, 0.0}, {1.0, 1.0}}, // top right
-	}
-
-	indices = [6]u32{0, 1, 3, 1, 2, 3}
-	return vertices, indices
 }

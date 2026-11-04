@@ -1,6 +1,7 @@
 package main
 
 import ecs "odecs/src"
+import gl "vendor:OpenGL"
 
 Actor :: struct {
 	position:             Vec2,
@@ -9,6 +10,7 @@ Actor :: struct {
 	easing:               Easing,
 	disable_after_easing: bool,
 	blocks_tile:          bool,
+	yaw_angle_degrees:    f32,
 }
 
 Player :: struct {
@@ -27,15 +29,43 @@ Does_Not_Occupy_Tile :: distinct struct{}
 Disabled :: distinct struct{}
 
 spawn_player :: proc(position: Vec2) -> ecs.EntityID {
-	entity_id := entity_spawn(auto_cast position.x, auto_cast position.y)
-	ecs.add_component(game.world, entity_id, Actor{position = position})
+	id, id_ok := gl.load_shaders(
+		"resources/shaders/default.vert.glsl",
+		"resources/shaders/character.frag.glsl",
+	)
+
+	entity_id := ecs.add_entity(game.world)
+	ecs.add_component(
+		game.world,
+		entity_id,
+		Actor{position = position, visual_position = position},
+	)
 	ecs.add_component(game.world, entity_id, Player{})
 	ecs.add_component(
 		game.world,
 		entity_id,
-		Render{model = load_model("resources/models/person.glb", game.default_shader)},
+		Render{model = load_model("resources/models/person.glb", id)},
 	)
 
+	entity_occupy_tile(position, entity_id)
+	return entity_id
+}
+
+spawn_rock :: proc(position: Vec2) -> ecs.EntityID {
+	entity_id := ecs.add_entity(game.world)
+	ecs.add_component(
+		game.world,
+		entity_id,
+		Actor{position = position, visual_position = position, blocks_tile = true},
+	)
+	ecs.add_component(game.world, entity_id, Pushable{})
+	ecs.add_component(
+		game.world,
+		entity_id,
+		Render{model = load_model("resources/models/rock.glb", game.default_shader)},
+	)
+
+	entity_occupy_tile(position, entity_id)
 	return entity_id
 }
 
