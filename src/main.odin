@@ -17,6 +17,7 @@ import ecs "odecs/src"
 import gl "vendor:OpenGL"
 import b3 "vendor:box3d"
 import "vendor:glfw"
+import "vendor:raylib"
 import "vendor:stb/image"
 
 Vec2 :: [2]f32
@@ -63,7 +64,8 @@ Rendering_Info :: struct {
 	window:          glfw.WindowHandle,
 	width:           i32,
 	height:          i32,
-	view_projection: linalg.Matrix4f32,
+	view:            linalg.Matrix4f32,
+	projection:      linalg.Matrix4f32,
 	camera_position: Vec3,
 }
 
@@ -90,6 +92,13 @@ Game_Context :: struct {
 	big_grid_texture:              u32,
 	cube_model:                    Model,
 	stack:                         queue.Queue(ecs.EntityID),
+	free_cam:                      struct {
+		enabled:  bool,
+		position: Vec3,
+		rotation: quaternion128,
+		yaw:      f32,
+		pitch:    f32,
+	},
 }
 
 game: ^Game_Context
@@ -102,6 +111,7 @@ main :: proc() {
 	start_height: i32 = 1080 / 2
 
 	game = new(Game_Context)
+	game.mouse_lock = true
 	game.world = ecs.create_world()
 	// game.resources = resources_load_all()
 	game.render = {
@@ -148,7 +158,8 @@ main :: proc() {
 	// Load first level
 	game.level_index = 0
 	load_level(game.level_index)
-	game.player = spawn_player({1, 1})
+	// game.player = spawn_player({1, 1})
+	game.render.camera_position = {-16, 32, -20}
 
 	num_frames: i32 = 0
 
@@ -182,23 +193,79 @@ main :: proc() {
 			}
 		}
 
+		if input_released(.KEY_C) {
+			game.free_cam.enabled = !game.free_cam.enabled
+			fmt.printfln("Free cam: {}", game.free_cam.enabled)
+		}
+
+		if game.free_cam.enabled {
+			LOOK_SPEED :: 4
+			mouse_delta := game.input.mouse_delta
+			if game.mouse_lock {
+				game.free_cam.yaw -= mouse_delta.x * LOOK_SPEED
+				game.free_cam.pitch = clamp(
+					game.free_cam.pitch + mouse_delta.y * LOOK_SPEED,
+					-89,
+					89,
+				)
+			}
+
+			game.free_cam.rotation =
+				raylib.QuaternionFromAxisAngle(
+					Vec3{0, 1, 0},
+					game.free_cam.yaw * math.RAD_PER_DEG,
+				) *
+				raylib.QuaternionFromAxisAngle(
+					Vec3{1, 0, 0},
+					game.free_cam.pitch * math.RAD_PER_DEG,
+				)
+
+			move_dir: Vec3
+			if input_held(.KEY_W) {
+				move_dir += {0, 0, 1}
+			}
+
+			if input_held(.KEY_S) {
+				move_dir += {0, 0, -1}
+			}
+
+			if input_held(.KEY_D) {
+				move_dir += {-1, 0, 0}
+			}
+
+			if input_held(.KEY_A) {
+				move_dir += {1, 0, 0}
+			}
+
+			if input_held(.KEY_F) {
+				move_dir += {0, -1, 0}
+			}
+
+			move_speed: f32 = 15
+
+			move_dir = raylib.Vector3Normalize(move_dir)
+			rotated_move_dir := linalg.mul(game.free_cam.rotation, move_dir)
+			// rotated_move_dir.y = 0 // 0 so we can look down and still move.
+			rotated_move_dir = raylib.Vector3Normalize(rotated_move_dir)
+
+			game.free_cam.position += rotated_move_dir * 20 * game.delta_time
+		}
+
 		w, h := glfw.GetFramebufferSize(game.render.window)
 		game.render.width = i32(w)
 		game.render.height = i32(h)
 
 		gl.Viewport(0, 0, game.render.width, game.render.height)
 		gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-		// gl.ClearColor(0.1, 0, 0.2, 1)
 		gl.ClearColor(0.0, 0, 0.05, 1)
 
 		// TODO: Fix stretching.
 		aspect_ratio := f32(game.render.width / game.render.height)
 
 		fwd := Vec3{0, 0, 1}
-		camera_position: Vec3 = {-16, 32, -20}
 		view := linalg.matrix4_look_at(
-			camera_position,
-			camera_position +
+			game.render.camera_position,
+			game.render.camera_position +
 			linalg.mul(linalg.quaternion_angle_axis_f32(linalg.RAD_PER_DEG * 45, DIR_RIGHT), fwd),
 			DIR_UP,
 		)
@@ -210,8 +277,8 @@ main :: proc() {
 			10_000,
 		)
 
-		game.render.camera_position = camera_position
-		game.render.view_projection = projection * view
+		game.render.view = view
+		game.render.projection = projection
 
 		UNDO_WAIT_UNTIL_REPEAT :: 0.65
 		UNDO_REPEAT_DELAY :: 0.1
@@ -256,15 +323,20 @@ main :: proc() {
 		if game.is_level_transition &&
 		   game.time - game.time_level_transition_started >= LEVEL_TRANSITION_TIME {
 			// load next level
+			for arch in ecs.query(game.world, {ecs.not(Do_Not_Destroy)}) {
+				for entity in arch.entities {
+					ecs.remove_entity(game.world, entity)
+				}
+			}
 			// hm.clear(&game.entities)
 			tilemap_clear_occupiers(game.tilemap)
 			queue.clear(&game.undo_history)
-			// load_level(game.level_index)
+			load_level(game.level_index)
 			game.is_level_transition = false
 		}
 
 		{
-			gl.BindTexture(gl.TEXTURE_2D, game.big_grid_texture)
+			gl.BindTexture(gl.TEXTURE_2D, game.grid_texture)
 			tilemap_draw(game.tilemap)
 			gl.BindTexture(gl.TEXTURE_2D, 0)
 
@@ -388,6 +460,18 @@ entity_move :: proc(
 			to       = to,
 			kind     = ease.Ease.Quintic_Out,
 			duration = 0.250,
+		}
+	}
+
+	if ecs.has_component(game.world, entity_id, Bring_Me_To_Goal) {
+		goal_pos := Vec2{cast(f32)game.tilemap.goal_tile.x, cast(f32)game.tilemap.goal_tile.y}
+
+		if entity.position == goal_pos {
+			fmt.println("Win level")
+
+			game.is_level_transition = true
+			game.time_level_transition_started = game.time
+			game.level_index += 1
 		}
 	}
 
@@ -535,8 +619,8 @@ load_level :: proc(index: i32) {
 			t, t_ok := tilemap_index_xy(game.tilemap, x, y)
 			assert(t_ok)
 
-			r := cast(rune)res[y][x]
-			switch r {
+			as_rune := cast(rune)res[y][x]
+			switch as_rune {
 			case 'x':
 				{continue}
 			case 'w':
@@ -547,18 +631,24 @@ load_level :: proc(index: i32) {
 				{
 					t.id = .Floor
 				}
-			// case 'p':
-			// 	{
-			// 		dest := Vec2{auto_cast x, auto_cast y}
-			// 		game.player = entity_spawn(Prefab_Player, x, y)
-			// 		entity_move(game.player, dest, dest)
-			// 		t.id = .Floor
-			// 	}
-			// case 'r':
-			// 	{
-			// 		entity_spawn(Prefab_Rock, x, y)
-			// 		t.id = .Floor
-			// 	}
+			case 'p':
+				{
+					dest := Vec2{auto_cast x, auto_cast y}
+					game.player = spawn_player(dest)
+					entity_move(game.player, dest, dest)
+					t.id = .Floor
+				}
+			case 'r':
+				{
+					spawn_rock({cast(f32)x, cast(f32)y})
+					t.id = .Floor
+				}
+			case 'R':
+				{
+					rock := spawn_rock({cast(f32)x, cast(f32)y})
+					ecs.add_component(game.world, rock, Bring_Me_To_Goal{})
+					t.id = .Floor
+				}
 			// case 'i':
 			// 	{
 			// 		entity_spawn(Prefab_Ice, x, y)
@@ -569,12 +659,12 @@ load_level :: proc(index: i32) {
 			// 		entity_spawn(Prefab_Fire, x, y)
 			// 		t.id = .Floor
 			// 	}
-			// case 'g':
-			// 	{
-			// 		entity_spawn(Prefab_Hole, x, y)
-			// 		t.id = .Floor
-			// 		game.tilemap.goal_tile = t^
-			// 	}
+			case 'g':
+				{
+					spawn_goal_hole({cast(f32)x, cast(f32)y})
+					t.id = .Floor
+					game.tilemap.goal_tile = t^
+				}
 			}
 		}
 	}

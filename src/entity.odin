@@ -27,6 +27,8 @@ Pushable :: distinct struct{}
 Do_Not_Include_In_Undo_History :: distinct struct{}
 Does_Not_Occupy_Tile :: distinct struct{}
 Disabled :: distinct struct{}
+Bring_Me_To_Goal :: distinct struct{}
+Do_Not_Destroy :: distinct struct{}
 
 spawn_player :: proc(position: Vec2) -> ecs.EntityID {
 	id, id_ok := gl.load_shaders(
@@ -66,6 +68,18 @@ spawn_rock :: proc(position: Vec2) -> ecs.EntityID {
 	)
 
 	entity_occupy_tile(position, entity_id)
+	return entity_id
+}
+
+spawn_goal_hole :: proc(position: Vec2) -> ecs.EntityID {
+	entity_id := ecs.add_entity(game.world)
+	ecs.add_component(
+		game.world,
+		entity_id,
+		Actor{position = position, visual_position = position, blocks_tile = false},
+	)
+	ecs.add_component(game.world, entity_id, Do_Not_Include_In_Undo_History{})
+
 	return entity_id
 }
 

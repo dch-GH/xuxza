@@ -9,6 +9,7 @@ import "core:mem"
 import "core:rexcode/isa/ppc_vle"
 import "core:strings"
 import "gltf2"
+import ecs "odecs/src"
 import gl "vendor:OpenGL"
 import b3 "vendor:box3d"
 import "vendor:cgltf"
@@ -156,14 +157,6 @@ load_model :: proc(path: string, shader_id: Shader_Program) -> Model {
 model_render :: proc(model: Model, position: Vec3, yaw_degrees: f32) {
 	mtx := linalg.matrix4_translate_f32(position)
 	mtx *= linalg.matrix4_rotate_f32(linalg.RAD_PER_DEG * yaw_degrees, DIR_UP)
-
-	cam_pos := game.render.camera_position
-	gl.Uniform3f(
-		gl.GetUniformLocation(model.shader_id, "viewPos"),
-		cam_pos.x,
-		cam_pos.y,
-		cam_pos.z,
-	)
 
 	// for light in sc.lights {
 	// 	update_light_values(sc.shader_id, light)

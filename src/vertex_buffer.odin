@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:math/linalg"
 import "core:mem"
 import "core:slice"
+import ecs "odecs/src"
 import gl "vendor:OpenGL"
 
 Vertex :: struct #packed {
@@ -198,10 +199,8 @@ vb_draw :: proc(
 ) {
 	gl.UseProgram(shader_id)
 	defer gl.UseProgram(0)
-	mvp := game.render.view_projection * model
 
-	mvp_cast: [4 * 4]f32 = ---
-	mem.copy(&mvp_cast, &mvp, size_of(mvp))
+	_vb_prepare_draw(shader_id, model)
 
 	gl.BindVertexArray(vb.vao)
 	gl.BindBuffer(gl.ARRAY_BUFFER, vb.vbo)
@@ -221,8 +220,6 @@ vb_draw :: proc(
 			gl.DYNAMIC_DRAW,
 		)
 	}
-
-	gl.UniformMatrix4fv(gl.GetUniformLocation(shader_id, "mvp"), 1, false, raw_data(mvp_cast[:]))
 
 	if vb.has_indices {
 		gl.DrawElements(gl.TRIANGLES, i32(vb.index_count), gl.UNSIGNED_INT, nil)
@@ -245,12 +242,8 @@ vb_draw_scene_meshes :: proc(
 ) {
 	gl.UseProgram(shader_id)
 	defer gl.UseProgram(0)
-	mvp := game.render.view_projection * model
 
-	mvp_cast: [4 * 4]f32 = ---
-	mem.copy(&mvp_cast, &mvp, size_of(mvp))
-
-	gl.UniformMatrix4fv(gl.GetUniformLocation(shader_id, "mvp"), 1, false, raw_data(mvp_cast[:]))
+	_vb_prepare_draw(shader_id, model)
 
 	gl.BindVertexArray(vb.vao)
 	gl.BindBuffer(gl.ARRAY_BUFFER, vb.vbo)
@@ -284,4 +277,46 @@ vb_draw_scene_meshes :: proc(
 	gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, 0)
 	gl.BindBuffer(gl.ARRAY_BUFFER, 0)
 	gl.BindVertexArray(0)
+}
+
+// Setup common uniforms, matrices (view, projection, model) etc.
+_vb_prepare_draw :: proc(shader_id: Shader_Program, model_matrix := linalg.MATRIX4F32_IDENTITY) {
+	model := model_matrix
+
+	cam_pos := game.render.camera_position
+	if game.free_cam.enabled {
+		cam_pos = game.free_cam.position
+		fwd := Vec3{0, 0, 1}
+		view := linalg.matrix4_look_at(
+			cam_pos,
+			cam_pos + linalg.mul(game.free_cam.rotation, fwd),
+			DIR_UP,
+		)
+		game.render.view = view
+	}
+
+	gl.Uniform3f(gl.GetUniformLocation(shader_id, "viewPos"), cam_pos.x, cam_pos.y, cam_pos.z)
+	gl.Uniform3f(gl.GetUniformLocation(shader_id, "lightColor"), 1, 1, 1)
+	gl.Uniform3f(gl.GetUniformLocation(shader_id, "lightPos"), -12, 32, -32)
+
+	view_cast: [4 * 4]f32 = ---
+	projection_cast: [4 * 4]f32 = ---
+	model_cast: [4 * 4]f32 = ---
+	mem.copy(&view_cast, &game.render.view, size_of(game.render.view))
+	mem.copy(&projection_cast, &game.render.projection, size_of(game.render.projection))
+	mem.copy(&model_cast, &model, size_of(model))
+
+	gl.UniformMatrix4fv(gl.GetUniformLocation(shader_id, "view"), 1, false, raw_data(view_cast[:]))
+	gl.UniformMatrix4fv(
+		gl.GetUniformLocation(shader_id, "projection"),
+		1,
+		false,
+		raw_data(projection_cast[:]),
+	)
+	gl.UniformMatrix4fv(
+		gl.GetUniformLocation(shader_id, "model"),
+		1,
+		false,
+		raw_data(model_cast[:]),
+	)
 }

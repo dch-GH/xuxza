@@ -11,13 +11,17 @@ out vec3 fragNormal;
 out vec3 fragColor;
 out vec2 fragUv;
 
-uniform mat4 mvp;
+uniform mat4 model;
+uniform mat4 view;
+uniform mat4 projection;
 
 void main() {
-    fragPosition = vertPosition;
+    fragPosition = vec3(model * vec4(vertPosition, 1.0));
+
     fragColor = vertColor;
     fragUv = vertUv;
-    fragNormal = vertNormal;
+    fragNormal = mat3(transpose(inverse(model))) * vertNormal;
 
+    mat4 mvp = projection * view * model;
     gl_Position = mvp * vec4(vertPosition, 1.0);
 }

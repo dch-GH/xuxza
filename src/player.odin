@@ -20,6 +20,9 @@ import "vendor:glfw"
 import "vendor:stb/image"
 
 player_move :: proc(player_id: ecs.EntityID) {
+	if game.free_cam.enabled {
+		return
+	}
 	player_actor := ecs.get_component(game.world, player_id, Actor)
 	if player_actor == nil {
 		panic("player is invalid lole")
