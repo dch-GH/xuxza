@@ -18,8 +18,6 @@ void main()
     vec3 ambient = vec3(0.1, 0.1, 0.1);
     float specularStrength = 0.5;
 
-    // vec3 lightColor = vec3(1., 1., 1.);
-    // vec3 lightPos = vec3(-12., 32., -32.);
     vec3 norm = normalize(fragNormal);
     vec3 lightDir = normalize(lightPos - fragPosition);
 

@@ -24,6 +24,10 @@ Vec2 :: [2]f32
 Vec3 :: [3]f32
 Vec4 :: [4]f32
 
+to_vec3 :: proc(v2: Vec2, z: f32 = 0) -> Vec3 {
+	return Vec3{v2.x, v2.y, z}
+}
+
 Entity_State_Kind :: enum {
 	Move,
 	Destroy,
@@ -159,7 +163,7 @@ main :: proc() {
 	game.level_index = 0
 	load_level(game.level_index)
 	// game.player = spawn_player({1, 1})
-	game.render.camera_position = {-16, 32, -20}
+	game.render.camera_position = {-16, 24, -24}
 
 	num_frames: i32 = 0
 
@@ -266,7 +270,7 @@ main :: proc() {
 		view := linalg.matrix4_look_at(
 			game.render.camera_position,
 			game.render.camera_position +
-			linalg.mul(linalg.quaternion_angle_axis_f32(linalg.RAD_PER_DEG * 45, DIR_RIGHT), fwd),
+			linalg.mul(linalg.quaternion_angle_axis_f32(linalg.RAD_PER_DEG * 35, DIR_RIGHT), fwd),
 			DIR_UP,
 		)
 		view *= linalg.matrix4_rotate_f32(linalg.RAD_PER_DEG * 180, DIR_UP)
