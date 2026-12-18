@@ -32,8 +32,8 @@ Do_Not_Destroy :: distinct struct{}
 
 spawn_player :: proc(position: Vec2) -> ecs.EntityID {
 	id, id_ok := gl.load_shaders(
-		"resources/shaders/default.vert.glsl",
-		"resources/shaders/character.frag.glsl",
+		"resources/shaders/matcap.vert.glsl",
+		"resources/shaders/matcap.frag.glsl",
 	)
 
 	entity_id := ecs.add_entity(game.world)

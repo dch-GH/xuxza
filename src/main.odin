@@ -93,6 +93,7 @@ Game_Context :: struct {
 	time_level_transition_started: f32,
 	mouse_lock:                    bool,
 	grid_texture:                  u32,
+	matcap_01:                     u32,
 	big_grid_texture:              u32,
 	cube_model:                    Model,
 	stack:                         queue.Queue(ecs.EntityID),
@@ -146,6 +147,7 @@ main :: proc() {
 
 	game.grid_texture = load_texture("resources/uv.png")
 	game.big_grid_texture = load_texture("resources/grid.png")
+	game.matcap_01 = load_texture("resources/matcap_01_128.png")
 
 	default_shader_id, default_shader_ok := gl.load_shaders(
 		"resources/shaders/default.vert.glsl",
@@ -266,6 +268,13 @@ main :: proc() {
 		// TODO: Fix stretching.
 		aspect_ratio := f32(game.render.width / game.render.height)
 
+		{
+			ply := ecs.get_component(game.world, game.player, Actor)
+			// game.render.camera_position = {ply.position.x, 48, ply.position.y}
+			game.render.camera_position.x = -ply.visual_position.x * 2
+			game.render.camera_position.z = -ply.visual_position.y - 32
+		}
+
 		fwd := Vec3{0, 0, 1}
 		view := linalg.matrix4_look_at(
 			game.render.camera_position,
@@ -377,7 +386,7 @@ main :: proc() {
 							{actors[idx].visual_position.x, 0, actors[idx].visual_position.y} *
 							TILE_SIZE
 						if ecs.has_component(game.world, arch.entities[idx], Player) {
-							gl.BindTexture(gl.TEXTURE_2D, 0)
+							gl.BindTexture(gl.TEXTURE_2D, game.matcap_01)
 						} else {
 							gl.BindTexture(gl.TEXTURE_2D, game.grid_texture)
 						}
